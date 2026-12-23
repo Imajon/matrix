@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Matrice Shooter — v1</title>
+<style>
+  :root{
+    --bg:#0a0a0f;
+    --panel:#12121c;
+    --grid:#1a1a28;
+    --accent:#39d353;
+    --text:#e6e6f0;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:0;text-transform:uppercase;font-weight:600;}
+  #hud{display:flex;gap:24px;font-variant-numeric:tabular-nums;font-size:15px;}
+  #hud b{color:var(--accent);}
+  #stage{position:relative;border-radius:14px;background:var(--panel);
+    padding:10px;box-shadow:0 10px 40px rgba(0,0,0,.6), inset 0 0 0 1px #222;}
+  canvas{display:block;border-radius:6px;background:#050508;image-rendering:pixelated;}
+  #overlay{position:absolute;inset:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;background:rgba(5,5,8,.82);
+    border-radius:6px;text-align:center;padding:20px;}
+  #overlay.hidden{display:none;}
+  #overlay p{margin:0;max-width:260px;line-height:1.5;color:#b7b7c9;font-size:13px;}
+  .big{font-size:22px;color:var(--text);letter-spacing:1px;}
+  button{background:var(--accent);color:#04120a;border:0;padding:11px 26px;
+    border-radius:99px;font-size:15px;font-weight:700;cursor:pointer;letter-spacing:.5px;}
+  button:active{transform:scale(.96);}
+  #hint{font-size:12px;color:#55556a;}
+  .legend{display:flex;gap:16px;font-size:12px;color:#8a8aa0;}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:2px;vertical-align:middle;margin-right:5px;}
+</style>
+</head>
+<body>
+  <h1>Matrice&nbsp;Shooter</h1>
+  <div id="hud">
+    <span>Score <b id="score">0</b></span>
+    <span>Vies <b id="lives">3</b></span>
+    <span>Niveau <b id="level">1</b></span>
+  </div>
+
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <div class="big">MATRICE SHOOTER</div>
+      <p>Le canon tire tout seul vers le haut.<br>Détruis les <b style="color:#ff4d5e">ennemis rouges</b> (leur chiffre = points de vie) et attrape les <b style="color:#39d353">bonus verts</b> qui boostent ta cadence.</p>
+      <div class="legend">
+        <span><span class="dot" style="background:#ff4d5e"></span>Ennemi</span>
+        <span><span class="dot" style="background:#39d353"></span>Bonus</span>
+      </div>
+      <button id="startBtn">Jouer</button>
+    </div>
+  </div>
+  <div id="hint">⬅ ➡ / A D pour bouger &nbsp;·&nbsp; ou glisse le doigt / la souris</div>
+
+<script>
+/* ============================================================
+   MATRICE SHOOTER — ébauche v1
+   Pensé "matrice LED" : grille COLS x ROWS de LEDs.
+   Facile à porter sur ESP32 (FastLED) : même logique de grille.
+   ============================================================ */
+
+// ---- Config matrice (change ici pour matcher ta vraie dalle) ----
+const COLS = 12;      // largeur en LEDs
+const ROWS = 20;      // hauteur en LEDs
+const LED  = 22;      // taille d'une LED à l'écran (px)
+const GAP  = 4;       // espace entre LEDs (px)
+const CELL = LED + GAP;
+
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+canvas.width  = COLS * CELL + GAP;
+canvas.height = ROWS * CELL + GAP;
+
+// ---- Couleurs ----
+const C = {
+  off:   '#101018',
+  cannon:'#4db8ff',
+  bullet:'#fff2a8',
+  enemy: '#ff4d5e',
+  bonus: '#39d353',
+  text:  '#ffffff',
+};
+
+// ---- État ----
+let state, running=false;
+
+function newGame(){
+  state = {
+    score:0, lives:3, level:1,
+    cannonX: Math.floor(COLS/2),
+    fireRate: 22,        // frames entre deux tirs (plus petit = plus rapide)
+    fireCd: 0,
+    bullets: [],         // {x, y}
+    targets: [],         // {x, y, type:'enemy'|'bonus', hp}
+    spawnCd: 0,
+    spawnEvery: 55,      // frames entre deux spawns
+    fall: 42,            // frames entre deux descentes d'une rangée
+    fallCd: 42,
+    tick: 0,
+    over:false,
+  };
+  updateHUD();
+}
+
+// ---- Entrées ----
+function move(dir){
+  if(!running) return;
+  state.cannonX = Math.max(0, Math.min(COLS-1, state.cannonX+dir));
+}
+addEventListener('keydown', e=>{
+  if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A') move(-1);
+  if(e.key==='ArrowRight'||e.key==='d'||e.key==='D') move(1);
+});
+// pointer (souris + tactile) : le canon suit la colonne visée
+function pointerCol(clientX){
+  const r = canvas.getBoundingClientRect();
+  const x = (clientX - r.left) * (canvas.width / r.width);
+  return Math.max(0, Math.min(COLS-1, Math.floor((x-GAP)/CELL)));
+}
+let dragging=false;
+canvas.addEventListener('pointerdown', e=>{dragging=true; if(running) state.cannonX=pointerCol(e.clientX);});
+canvas.addEventListener('pointermove', e=>{if(dragging&&running) state.cannonX=pointerCol(e.clientX);});
+addEventListener('pointerup', ()=>dragging=false);
+
+// ---- Spawns ----
+function spawn(){
+  const x = Math.floor(Math.random()*COLS);
+  // ~1 bonus pour 3 ennemis
+  const isBonus = Math.random() < 0.25;
+  if(isBonus){
+    state.targets.push({x, y:0, type:'bonus', hp:1});
+  }else{
+    const hp = 1 + Math.floor(Math.random()* (1+state.level)); // PV monte avec le niveau
+    state.targets.push({x, y:0, type:'enemy', hp});
+  }
+}
+
+// ---- Boucle ----
+function step(){
+  const s = state;
+  s.tick++;
+
+  // tir auto
+  if(--s.fireCd <= 0){
+    s.bullets.push({x:s.cannonX, y:ROWS-2});
+    s.fireCd = s.fireRate;
+  }
+  // balles montent
+  for(const b of s.bullets) b.y--;
+  s.bullets = s.bullets.filter(b=>b.y>=0);
+
+  // spawn
+  if(--s.spawnCd <= 0){ spawn(); s.spawnCd = s.spawnEvery; }
+
+  // descente des cibles (par rangée, feeling "matrice")
+  if(--s.fallCd <= 0){
+    s.fallCd = s.fall;
+    for(const t of s.targets){
+      t.y++;
+      if(t.y >= ROWS-1){          // atteint le canon
+        if(t.type==='enemy'){ loseLife(); }
+        t.dead=true;
+      }
+    }
+    s.targets = s.targets.filter(t=>!t.dead);
+  }
+
+  // collisions balle / cible
+  for(const b of s.bullets){
+    for(const t of s.targets){
+      if(t.dead) continue;
+      if(t.x===b.x && t.y===b.y){
+        b.dead=true;
+        if(t.type==='bonus'){
+          // bonus : boost cadence + points
+          s.fireRate = Math.max(6, s.fireRate-2);
+          s.score += 5;
+          t.dead=true;
+        }else{
+          t.hp--;
+          s.score += 1;
+          if(t.hp<=0){ t.dead=true; s.score += 5; }
+        }
+        break;
+      }
+    }
+  }
+  s.bullets = s.bullets.filter(b=>!b.dead);
+  s.targets = s.targets.filter(t=>!t.dead);
+
+  // montée de niveau tous les ~400 pts
+  const lvl = 1 + Math.floor(s.score/400);
+  if(lvl!==s.level){
+    s.level=lvl;
+    s.fall = Math.max(14, 42-lvl*3);
+    s.spawnEvery = Math.max(24, 55-lvl*3);
+  }
+
+  updateHUD();
+}
+
+function loseLife(){
+  state.lives--;
+  state.fireRate = 22; // reset du boost quand on encaisse
+  if(state.lives<=0) gameOver();
+}
+
+// ---- Rendu (grille LED) ----
+function drawLed(x,y,color,glow=false,scale=1){
+  const px = GAP + x*CELL;
+  const py = GAP + y*CELL;
+  const size = LED*scale;
+  const off = (LED-size)/2;
+  if(glow){ ctx.shadowColor=color; ctx.shadowBlur=14; } else { ctx.shadowBlur=0; }
+  ctx.fillStyle=color;
+  roundRect(px+off, py+off, size, size, 4);
+  ctx.fill();
+  ctx.shadowBlur=0;
+}
+function roundRect(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  // fond : LEDs éteintes
+  for(let y=0;y<ROWS;y++)
+    for(let x=0;x<COLS;x++)
+      drawLed(x,y,C.off);
+
+  const s=state;
+  // cibles
+  for(const t of s.targets){
+    drawLed(t.x, t.y, t.type==='enemy'?C.enemy:C.bonus, true);
+    if(t.type==='enemy' && t.hp>1){
+      ctx.fillStyle=C.text;
+      ctx.font=`bold ${LED*0.7}px monospace`;
+      ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(t.hp, GAP+t.x*CELL+LED/2, GAP+t.y*CELL+LED/2+1);
+    }
+  }
+  // balles
+  for(const b of s.bullets) drawLed(b.x,b.y,C.bullet,true,0.5);
+  // canon
+  drawLed(s.cannonX, ROWS-1, C.cannon, true);
+}
+
+// ---- Loop ----
+function loop(){
+  if(!running) return;
+  step();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ---- HUD / écrans ----
+const overlay=document.getElementById('overlay');
+function updateHUD(){
+  document.getElementById('score').textContent=state.score;
+  document.getElementById('lives').textContent=state.lives;
+  document.getElementById('level').textContent=state.level;
+}
+function start(){
+  newGame(); running=true; overlay.classList.add('hidden'); loop();
+}
+function gameOver(){
+  running=false;
+  overlay.innerHTML=`
+    <div class="big">GAME OVER</div>
+    <p>Score final : <b style="color:var(--accent)">${state.score}</b> — Niveau ${state.level}</p>
+    <button id="startBtn">Rejouer</button>`;
+  overlay.classList.remove('hidden');
+  document.getElementById('startBtn').onclick=start;
+}
+document.getElementById('startBtn').onclick=start;
+
+// premier rendu figé
+newGame(); draw();
+</script>
+</body>
+</html>

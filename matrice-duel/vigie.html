@@ -1,0 +1,387 @@
+<meta charset="utf-8">
+<title>VIGIE — 5 dalles</title>
+<style>
+  :root{
+    --bg:#07090d; --bezel:#12151c; --bezel2:#1b1f28;
+    --j1:#39d353; --j2:#38d0ff; --amber:#ffcf5a;
+  }
+  html,body{margin:0;height:100%;background:
+    radial-gradient(1200px 700px at 50% -10%, #10141c 0%, #07090d 60%);
+    color:#cdd6e4;font:14px/1.5 system-ui,Segoe UI,Roboto,sans-serif}
+  .wrap{min-height:100%;display:flex;flex-direction:column;align-items:center;
+    justify-content:center;gap:22px;padding:26px 14px}
+  h1{margin:0;font-weight:800;letter-spacing:.28em;font-size:15px;color:#8ea0b6}
+  h1 b{color:var(--amber)}
+  /* rangée physique des 5 dalles, avec interstices marqués */
+  .rig{display:flex;align-items:center;gap:26px;flex-wrap:wrap;justify-content:center}
+  .panel{background:linear-gradient(180deg,var(--bezel2),var(--bezel));
+    padding:9px;border-radius:10px;box-shadow:0 10px 30px #000a, inset 0 0 0 1px #0006;
+    position:relative}
+  .panel canvas{display:block;border-radius:3px;background:#000;
+    image-rendering:pixelated}
+  .panel.center{padding:11px;box-shadow:0 14px 40px #000c, inset 0 0 0 1px #0007}
+  .tag{position:absolute;top:-9px;left:50%;transform:translateX(-50%);
+    font-size:9px;letter-spacing:.18em;color:#6f7f95;background:var(--bg);
+    padding:1px 7px;border-radius:20px;border:1px solid #232a35;white-space:nowrap}
+  .sats{display:flex;gap:26px}
+  .keys{margin-top:2px;text-align:center;font-size:10px;color:#5f6f85;letter-spacing:.1em}
+  .keys span{display:inline-block;min-width:16px;padding:1px 5px;margin:0 1px;border-radius:4px;
+    background:#161b24;border:1px solid #262e3a;color:#9fb0c6}
+  .bar{display:flex;gap:20px;align-items:center;font-size:12px;color:#7f8ea3}
+  .bar b.j1{color:var(--j1)} .bar b.j2{color:var(--j2)}
+  .hint{max-width:760px;text-align:center;color:#61708a;font-size:12px}
+  .hint kbd{background:#161b24;border:1px solid #2a323e;border-bottom-width:2px;
+    border-radius:5px;padding:1px 6px;color:#b9c6d8;font:inherit}
+</style>
+
+<div class="wrap">
+  <h1>V<b>I</b>G<b>I</b>E — <span style="color:#5f6f85">chasse sur 5 dalles</span></h1>
+
+  <div class="rig">
+    <div class="sats">
+      <div class="panel"><div class="tag">DALLE 1</div><canvas id="s0"></canvas></div>
+      <div class="panel"><div class="tag">DALLE 2</div><canvas id="s1"></canvas></div>
+    </div>
+    <div class="panel center"><div class="tag">MATRICE DUEL — CENTRE</div><canvas id="c"></canvas></div>
+    <div class="sats">
+      <div class="panel"><div class="tag">DALLE 3</div><canvas id="s2"></canvas></div>
+      <div class="panel"><div class="tag">DALLE 4</div><canvas id="s3"></canvas></div>
+    </div>
+  </div>
+
+  <div class="keys">
+    <b style="color:var(--j1)">J1</b>&nbsp;<span>1</span><span>2</span><span>3</span><span>4</span>
+    &nbsp;&nbsp;·&nbsp;&nbsp;
+    <b style="color:var(--j2)">J2</b>&nbsp;<span>7</span><span>8</span><span>9</span><span>0</span>
+    &nbsp;&nbsp;·&nbsp;&nbsp;(ou clic sur une dalle)
+  </div>
+
+  <div class="hint">
+    Le <b>centre</b> annonce la <b>couleur cible</b>. Balayez les 4 dalles et attrapez les
+    orbes <b>de cette couleur</b> avant qu'ils ne s'éteignent. Bonne couleur = points +
+    combo ; mauvaise couleur = pénalité. Le plus de points quand le chrono tombe gagne.
+    &nbsp;<kbd>Espace</kbd> démarrer / rejouer &nbsp;·&nbsp; <kbd>D</kbd> solo ↔ duel.
+  </div>
+</div>
+
+<script>
+(() => {
+// ---------- config ----------
+const SAT = 64;                 // dalles satellites 64×64
+const CW = 128, CH = 64;        // centre 128×64 (double dalle)
+const SCALE = 5, CSCALE = 5;    // px écran par LED
+const GAME_FRAMES = 90 * 60;    // ~90 s à 60 ips
+const TARGET_MIN = 3.2*60, TARGET_MAX = 5.5*60; // durée d'une cible
+const SAT_GRID = 4;             // orbes disposés sur une grille 4×4 de cellules
+
+// palette « LED » — couleurs de cible bien distinctes
+const COLORS = [
+  {name:'ROUGE',  rgb:[255,60,64]},
+  {name:'VERT',   rgb:[70,220,90]},
+  {name:'BLEU',   rgb:[70,150,255]},
+  {name:'JAUNE',  rgb:[255,205,70]},
+  {name:'VIOLET', rgb:[190,90,255]},
+];
+const J1 = [57,211,83], J2 = [56,208,255], SPARK = [255,242,168];
+
+// ---------- panels ----------
+function mkPanel(id,w,h,sc){
+  const cv = document.getElementById(id);
+  cv.width = w*sc; cv.height = h*sc;
+  const ctx = cv.getContext('2d');
+  return {cv,ctx,w,h,sc};
+}
+const sats = [mkPanel('s0',SAT,SAT,SCALE),mkPanel('s1',SAT,SAT,SCALE),
+              mkPanel('s2',SAT,SAT,SCALE),mkPanel('s3',SAT,SAT,SCALE)];
+const C = mkPanel('c',CW,CH,CSCALE);
+
+// dessine une LED (carré arrossé + halo) sur un buffer d'intensités
+function clear(buf,w,h){ for(let i=0;i<w*h;i++){buf[i*3]=0;buf[i*3+1]=0;buf[i*3+2]=0;} }
+function px(buf,w,h,x,y,r,g,b){
+  x=x|0;y=y|0; if(x<0||y<0||x>=w||y>=h)return;
+  const i=(y*w+x)*3;
+  buf[i]=Math.min(255,buf[i]+r); buf[i+1]=Math.min(255,buf[i+1]+g); buf[i+2]=Math.min(255,buf[i+2]+b);
+}
+function blit(p,buf){
+  const {ctx,w,h,sc}=p;
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,w*sc,h*sc);
+  const gap = sc>=5?1:0, s = sc-gap;
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+    const i=(y*w+x)*3, r=buf[i],g=buf[i+1],b=buf[i+2];
+    if(r+g+b<8) { ctx.fillStyle='#0b0d11'; ctx.fillRect(x*sc,y*sc,s,s); continue; }
+    ctx.fillStyle=`rgb(${r|0},${g|0},${b|0})`;
+    ctx.fillRect(x*sc,y*sc,s,s);
+  }
+}
+const sbuf = sats.map(()=>new Float32Array(SAT*SAT*3));
+const cbuf = new Float32Array(CW*CH*3);
+
+// ---------- tiny 3x5 font pour le centre ----------
+const FONT = {
+ '0':['111','101','101','101','111'],'1':['010','110','010','010','111'],
+ '2':['111','001','111','100','111'],'3':['111','001','111','001','111'],
+ '4':['101','101','111','001','001'],'5':['111','100','111','001','111'],
+ '6':['111','100','111','101','111'],'7':['111','001','010','010','010'],
+ '8':['111','101','111','101','111'],'9':['111','101','111','001','111'],
+ 'A':['111','101','111','101','101'],'B':['110','101','110','101','110'],
+ 'C':['111','100','100','100','111'],'D':['110','101','101','101','110'],
+ 'E':['111','100','111','100','111'],'F':['111','100','111','100','100'],
+ 'G':['111','100','101','101','111'],'H':['101','101','111','101','101'],
+ 'I':['111','010','010','010','111'],'J':['001','001','001','101','111'],
+ 'L':['100','100','100','100','111'],'N':['101','111','111','111','101'],
+ 'O':['111','101','101','101','111'],'P':['111','101','111','100','100'],
+ 'R':['110','101','110','101','101'],'S':['111','100','111','001','111'],
+ 'T':['111','010','010','010','010'],'U':['101','101','101','101','111'],
+ 'V':['101','101','101','101','010'],'Y':['101','101','010','010','010'],
+ 'Z':['111','001','010','100','111'],'!':['010','010','010','000','010'],
+ ' ':['000','000','000','000','000'],'-':['000','000','111','000','000'],
+ '·':['000','000','010','000','000'],':':['000','010','000','010','000'],
+};
+function text(buf,w,h,str,x,y,r,g,b,sc=1){
+  let cx=x;
+  for(const ch of str.toUpperCase()){
+    const gl=FONT[ch]||FONT[' '];
+    for(let yy=0;yy<5;yy++)for(let xx=0;xx<3;xx++)
+      if(gl[yy][xx]==='1')for(let a=0;a<sc;a++)for(let bb=0;bb<sc;bb++)
+        px(buf,w,h,cx+xx*sc+a,y+yy*sc+bb,r,g,b);
+    cx += (3*sc)+sc;
+  }
+  return cx;
+}
+function textW(str,sc=1){return str.length*(4*sc)-sc;}
+
+// ---------- game state ----------
+let mode='duel';            // 'duel' | 'solo'
+let phase='title';          // title | play | over
+let frame=0, timeLeft=0;
+let target=0, targetTimer=0, targetFlash=0;
+let scores=[0,0];           // J1, J2
+let combo=[0,0], lock=[0,0];
+let orbs=[];                // {sat,cell,color,life,maxlife,pulse}
+let spawnT=0;
+let sparks=[];              // {p,x,y,vx,vy,life,rgb} p=panel(-1 centre)
+let winner=-1, overT=0;
+
+function reset(){
+  frame=0; timeLeft=GAME_FRAMES; scores=[0,0]; combo=[0,0]; lock=[0,0];
+  orbs=[]; sparks=[]; spawnT=30; winner=-1; overT=0;
+  target=Math.floor(Math.random()*COLORS.length); targetTimer=TARGET_MIN; targetFlash=0;
+}
+
+// grille de cellules d'un satellite -> centre pixel
+function cellCenter(cell){
+  const step=SAT/SAT_GRID, cx=(cell%SAT_GRID)*step+step/2, cy=((cell/SAT_GRID)|0)*step+step/2;
+  return [cx,cy];
+}
+function spawnOrb(){
+  // biais : ~55% des orbes de la couleur cible
+  const col = Math.random()<0.55 ? target : Math.floor(Math.random()*COLORS.length);
+  const sat = Math.floor(Math.random()*4);
+  const cell = Math.floor(Math.random()*SAT_GRID*SAT_GRID);
+  // évite le doublon sur une même cellule
+  if(orbs.some(o=>o.sat===sat&&o.cell===cell)) return;
+  const life = (1.7+Math.random()*1.6)*60;
+  orbs.push({sat,cell,color:col,life,maxlife:life,pulse:Math.random()*6.28});
+}
+
+function burst(panel,x,y,rgb,n){
+  for(let i=0;i<n;i++){
+    const a=Math.random()*6.28, sp=.4+Math.random()*1.4;
+    sparks.push({p:panel,x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,
+      life:20+Math.random()*20,rgb});
+  }
+}
+
+// tentative d'attrape : joueur pl sur satellite sat
+function grab(pl,sat){
+  if(phase!=='play'||lock[pl]>0) return;
+  // prend l'orbe le plus « urgent » (vie la plus courte) de la dalle
+  let best=-1,bl=1e9;
+  for(let i=0;i<orbs.length;i++) if(orbs[i].sat===sat&&orbs[i].life<bl){bl=orbs[i].life;best=i;}
+  if(best<0){ lock[pl]=12; combo[pl]=0; return; }         // dalle vide = petit malus de tempo
+  const o=orbs[best], [cx,cy]=cellCenter(o.cell);
+  if(o.color===target){
+    combo[pl]++; const pts=10+Math.min(combo[pl],8)*2;
+    scores[pl]+=pts;
+    burst(sat,cx,cy,COLORS[o.color].rgb,10+combo[pl]);
+    burst(sat,cx,cy,SPARK,6);
+  }else{
+    scores[pl]=Math.max(0,scores[pl]-6); combo[pl]=0; lock[pl]=22;
+    burst(sat,cx,cy,[255,60,64],8);
+  }
+  orbs.splice(best,1);
+}
+
+// ---------- input ----------
+const keyMap = {'1':[0,0],'2':[0,1],'3':[0,2],'4':[0,3],
+                '7':[1,0],'8':[1,1],'9':[1,2],'0':[1,3]};
+addEventListener('keydown',e=>{
+  if(e.repeat) return;
+  const k=e.key;
+  if(k===' '){ e.preventDefault();
+    if(phase==='play') return;
+    reset(); phase='play'; return; }
+  if(k==='d'||k==='D'){ mode = mode==='duel'?'solo':'duel'; if(phase!=='play'){/*noop*/} return; }
+  const m=keyMap[k];
+  if(m){ const pl = (m[0]===1 && mode==='solo')?0:m[0]; grab(pl,m[1]); }
+});
+// clic souris = J1
+sats.forEach((p,i)=> p.cv.addEventListener('mousedown',()=>{
+  if(phase!=='play'){ reset(); phase='play'; return; } grab(0,i);
+}));
+
+// ---------- update ----------
+function update(){
+  if(phase!=='play'){ if(phase==='over') overT++; updateSparks(); return; }
+  frame++; timeLeft--; targetFlash=Math.max(0,targetFlash-1);
+  for(let i=0;i<2;i++) if(lock[i]>0) lock[i]--;
+
+  // cible
+  if(--targetTimer<=0){
+    const prev=target; while(target===prev) target=Math.floor(Math.random()*COLORS.length);
+    // accélère un peu au fil du temps
+    const prog=1-timeLeft/GAME_FRAMES;
+    targetTimer = TARGET_MAX - (TARGET_MAX-TARGET_MIN)*prog;
+    targetFlash=30;
+  }
+  // spawn (cadence qui monte)
+  const prog=1-timeLeft/GAME_FRAMES;
+  const rate = 26 - 14*prog;          // frames entre spawns
+  if(--spawnT<=0){ spawnOrb(); if(prog>.4&&Math.random()<.4) spawnOrb(); spawnT=rate; }
+
+  // orbes
+  for(let i=orbs.length-1;i>=0;i--){
+    const o=orbs[i]; o.life--; o.pulse+=.18;
+    if(o.life<=0) orbs.splice(i,1);
+  }
+  updateSparks();
+
+  if(timeLeft<=0){
+    phase='over'; overT=0;
+    winner = scores[0]===scores[1]?-1:(scores[0]>scores[1]?0:1);
+  }
+}
+function updateSparks(){
+  for(let i=sparks.length-1;i>=0;i--){
+    const s=sparks[i]; s.x+=s.vx; s.y+=s.vy; s.vy+=.03; s.life--;
+    if(s.life<=0) sparks.splice(i,1);
+  }
+}
+
+// ---------- render ----------
+function drawOrb(buf,cx,cy,rgb,rad,intensity){
+  for(let y=-rad;y<=rad;y++)for(let x=-rad;x<=rad;x++){
+    const d=Math.sqrt(x*x+y*y); if(d>rad+.3)continue;
+    const f=Math.max(0,1-d/(rad+.4))*intensity;
+    px(buf,SAT,SAT,cx+x,cy+y,rgb[0]*f,rgb[1]*f,rgb[2]*f);
+  }
+}
+function renderSats(){
+  for(let s=0;s<4;s++){
+    const buf=sbuf[s]; clear(buf,SAT,SAT);
+    // trame de fond très faible
+    for(let y=0;y<SAT;y+=8)for(let x=0;x<SAT;x+=8) px(buf,SAT,SAT,x,y,3,4,7);
+    // numéro discret de dalle
+    text(buf,SAT,SAT,String(s<2?s+1:s+1),2,2,12,16,26,1);
+  }
+  for(const o of orbs){
+    const buf=sbuf[o.sat],[cx,cy]=cellCenter(o.cell);
+    const t=o.life/o.maxlife;
+    const pulse=.62+.38*Math.sin(o.pulse);
+    const isTgt=o.color===target;
+    let rad = 2.4 + (isTgt?.9:0);
+    let inten=(isTgt?1:.72)*pulse*(0.35+0.65*t);
+    // anneau de compte à rebours (s'amenuise)
+    drawOrb(buf,cx,cy,COLORS[o.color].rgb,rad,inten);
+    // couronne clignotante si presque éteint
+    if(t<.28 && (frame>>2&1)) drawOrb(buf,cx,cy,COLORS[o.color].rgb,rad+1,.4);
+  }
+  // sparks satellites
+  for(const s of sparks){ if(s.p<0)continue;
+    const f=s.life/40; px(sbuf[s.p],SAT,SAT,s.x,s.y,s.rgb[0]*f,s.rgb[1]*f,s.rgb[2]*f); }
+  for(let s=0;s<4;s++) blit(sats[s],sbuf[s]);
+}
+
+function drawScoreBars(){
+  // deux jauges qui progressent vers le centre
+  const maxRef = Math.max(60, scores[0], scores[1]);
+  const w1=Math.min(56,(scores[0]/maxRef)*56)|0, w2=Math.min(56,(scores[1]/maxRef)*56)|0;
+  for(let x=0;x<w1;x++)for(let y=CH-4;y<CH-1;y++) px(cbuf,CW,CH,2+x,y,J1[0],J1[1],J1[2]);
+  for(let x=0;x<w2;x++)for(let y=CH-4;y<CH-1;y++) px(cbuf,CW,CH,CW-3-x,y,J2[0],J2[1],J2[2]);
+}
+function renderCenter(){
+  clear(cbuf,CW,CH);
+  for(let y=0;y<CH;y+=8)for(let x=0;x<CW;x+=8) px(cbuf,CW,CH,x,y,3,4,7);
+
+  if(phase==='title'){
+    const c=[COLORS[(frame/40|0)%COLORS.length].rgb];
+    text(cbuf,CW,CH,'VIGIE',CW/2-textW('VIGIE',3)/2|0,14,c[0][0],c[0][1],c[0][2],3);
+    if((frame>>4&1)) text(cbuf,CW,CH,'ESPACE',CW/2-textW('ESPACE',1)/2|0,44,120,140,170,1);
+    // orbes démo qui traversent
+    for(let i=0;i<3;i++){const x=((frame*0.6+i*40)%CW),y=34+8*Math.sin(frame*.05+i);
+      drawOrb2(cbuf,x,y,COLORS[i%COLORS.length].rgb,2,.7);}
+  }
+  else if(phase==='play'){
+    // bandeau cible
+    const tc=COLORS[target].rgb, fl=targetFlash>0&&(frame>>1&1)?1.6:1;
+    text(cbuf,CW,CH,'CIBLE',3,3,90,104,124,1);
+    // pastille couleur
+    drawOrb2(cbuf,26,15,tc,4,fl);
+    text(cbuf,CW,CH,COLORS[target].name,36,11,tc[0]*fl,tc[1]*fl,tc[2]*fl,1);
+
+    // chrono (barre haut)
+    const tw=(timeLeft/GAME_FRAMES*(CW-6))|0;
+    for(let x=0;x<tw;x++) px(cbuf,CW,CH,3+x,0,120,120,140);
+
+    // scores
+    text(cbuf,CW,CH,'J1',3,26,J1[0],J1[1],J1[2],1);
+    text(cbuf,CW,CH,String(scores[0]),3,34,J1[0],J1[1],J1[2],1);
+    const s2=String(scores[1]);
+    text(cbuf,CW,CH,'J2',CW-3-textW('J2',1),26,J2[0],J2[1],J2[2],1);
+    text(cbuf,CW,CH,s2,CW-3-textW(s2,1),34,J2[0],J2[1],J2[2],1);
+    // combos
+    if(combo[0]>1) text(cbuf,CW,CH,'X'+combo[0],3,44,SPARK[0],SPARK[1],SPARK[2],1);
+    if(combo[1]>1){const t='X'+combo[1];text(cbuf,CW,CH,t,CW-3-textW(t,1),44,SPARK[0],SPARK[1],SPARK[2],1);}
+    if(mode==='solo') text(cbuf,CW,CH,'SOLO',CW/2-textW('SOLO',1)/2|0,26,90,104,124,1);
+
+    drawScoreBars();
+  }
+  else if(phase==='over'){
+    // fige façon célébration + feu d'artifice couleur du gagnant
+    const wc = winner<0?[200,200,210]:(winner===0?J1:J2);
+    const msg = winner<0?'EGALITE':(winner===0?'J1 GAGNE':'J2 GAGNE');
+    text(cbuf,CW,CH,msg,CW/2-textW(msg,2)/2|0,12,wc[0],wc[1],wc[2],2);
+    const sc=`${scores[0]} - ${scores[1]}`;
+    text(cbuf,CW,CH,sc,CW/2-textW(sc,1)/2|0,30,180,192,210,1);
+    if((overT>>4&1)) text(cbuf,CW,CH,'ESPACE',CW/2-textW('ESPACE',1)/2|0,44,110,124,150,1);
+    // feux
+    if(overT%9===0){const x=8+Math.random()*(CW-16),y=6+Math.random()*20;
+      for(let i=0;i<14;i++){const a=Math.random()*6.28,sp=.5+Math.random()*1.6;
+        sparks.push({p:-1,x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:18+Math.random()*16,rgb:wc});}}
+  }
+  // sparks centre
+  for(const s of sparks){ if(s.p>=0)continue;
+    const f=s.life/34; drawOrb2(cbuf,s.x,s.y,s.rgb,1,f); }
+  blit(C,cbuf);
+}
+// orbe rond générique sur un buffer w=CW
+function drawOrb2(buf,cx,cy,rgb,rad,inten){
+  for(let y=-rad;y<=rad;y++)for(let x=-rad;x<=rad;x++){
+    const d=Math.sqrt(x*x+y*y); if(d>rad+.3)continue;
+    const f=Math.max(0,1-d/(rad+.5))*inten;
+    px(buf,CW,CH,cx+x,cy+y,rgb[0]*f,rgb[1]*f,rgb[2]*f);
+  }
+}
+
+// ---------- loop ----------
+let acc=0,last=performance.now();
+function loop(now){
+  acc+=now-last; last=now;
+  let steps=0;
+  while(acc>=1000/60 && steps<4){ update(); acc-=1000/60; steps++; }
+  renderSats(); renderCenter();
+  requestAnimationFrame(loop);
+}
+reset(); phase='title'; requestAnimationFrame(loop);
+})();
+</script>

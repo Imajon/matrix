@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Matrice Shooter — v8</title>
+<style>
+  :root{--bg:#0a0a0f;--panel:#12121c;--accent:#39d353;--text:#e6e6f0;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:0;text-transform:uppercase;font-weight:600;}
+  #hud{display:flex;gap:18px;font-variant-numeric:tabular-nums;font-size:14px;flex-wrap:wrap;justify-content:center;}
+  #hud b{color:var(--accent);}
+  #force b{color:#4db8ff;font-size:18px;}
+  #tier{height:16px;font-size:12px;letter-spacing:1px;color:#8a8aa0;min-height:16px;}
+  #stage{position:relative;border-radius:14px;background:var(--panel);
+    padding:10px;box-shadow:0 10px 40px rgba(0,0,0,.6),inset 0 0 0 1px #222;}
+  canvas{display:block;border-radius:6px;background:#050508;image-rendering:pixelated;}
+  #overlay{position:absolute;inset:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;background:rgba(5,5,8,.85);
+    border-radius:6px;text-align:center;padding:20px;}
+  #overlay.hidden{display:none;}
+  #overlay p{margin:0;max-width:290px;line-height:1.55;color:#b7b7c9;font-size:13px;}
+  .big{font-size:22px;color:var(--text);letter-spacing:1px;}
+  button{background:var(--accent);color:#04120a;border:0;padding:11px 26px;
+    border-radius:99px;font-size:15px;font-weight:700;cursor:pointer;letter-spacing:.5px;}
+  button:active{transform:scale(.96);}
+  #hint{font-size:12px;color:#55556a;}
+  .legend{display:flex;gap:12px;font-size:12px;color:#8a8aa0;flex-wrap:wrap;justify-content:center;}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:2px;vertical-align:middle;margin-right:5px;}
+</style>
+</head>
+<body>
+  <h1>Matrice&nbsp;Shooter</h1>
+  <div id="hud">
+    <span id="force">Effectif <b id="fval" style="color:#4db8ff">5</b></span>
+    <span>Score <b id="score">0</b></span>
+    <span>Best <b id="best">0</b></span>
+    <span>Global <b id="global" style="color:#ffcf4d">0</b></span>
+  </div>
+  <div id="tier"></div>
+
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <div class="big">MATRICE SHOOTER</div>
+      <p>Tire sur les <b style="color:#ff4d5e">troupes</b> (fantassins = 1 coup, brutes = plusieurs).<br>
+      Si elles franchissent la <b>ligne de défense</b>, elles quittent leur colonne et foncent sur l'avatar : chaque contact = <b style="color:#ff4d5e">−1 effectif</b>.<br>
+      Attrape les <b style="color:#39d353">bonus</b> <b>au contact</b> (pas au tir) pour grossir ton <b style="color:#4db8ff">effectif</b> (= ta vie + ta puissance de feu). À <b>0</b>, c'est fini.<br><br>
+      Niveaux en alternance : <b style="color:#39d353">ALLÉES</b> · <b style="color:#ffcf4d">LIBRE</b>.</p>
+      <button id="startBtn">Jouer</button>
+    </div>
+  </div>
+  <div id="hint">⬅ ➡ / A D pour bouger &nbsp;·&nbsp; ou glisse le doigt / la souris</div>
+
+<script>
+/* ============================================================
+   MATRICE SHOOTER — ébauche v4
+   Avatar "effectif" (grossit/rétrécit, apparence + compétences).
+   Deux PHASES qui alternent :
+     - ALLÉES : la grille est découpée en couloirs typés
+                (bonus / ennemi). Tension spatiale.
+     - LIBRE  : plus de couloirs, spawn partout.
+   Logique en grille -> portage ESP32/FastLED.
+   ============================================================ */
+
+const COLS=12, ROWS=22, LED=20, GAP=4, CELL=LED+GAP;
+const LANES=4, LANEW=COLS/LANES;              // 4 couloirs de 3 colonnes
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+canvas.width=COLS*CELL+GAP; canvas.height=ROWS*CELL+GAP;
+
+const C={off:'#101018',bullet:'#fff2a8',enemy:'#ff4d5e',bonus:'#39d353',
+         ebullet:'#c56bff',laser:'#7fffd4',text:'#ffffff',
+         laneBonus:'#0d1a11',laneEnemy:'#1a0d10',sep:'#08080c'};
+
+const TIERS=[
+  {min:0,  color:'#5a6b8a', fireRate:42, shots:'single', name:'Recrue'},
+  {min:6,  color:'#4db8ff', fireRate:30, shots:'double', name:'Escouade — double tir'},
+  {min:16, color:'#4dd2ff', fireRate:20, shots:'spread', name:'Peloton — tir large'},
+  {min:32, color:'#7fffd4', fireRate:12, shots:'laser',  name:'Bataillon — LASER'},
+];
+function tierOf(n){ let t=TIERS[0]; for(const x of TIERS) if(n>=x.min) t=x; return t; }
+// couleur de brute : orange (faible) -> cramoisi profond (forte)
+function bruteColor(str){
+  const k=Math.min(1,(str-2)/7);
+  const r=Math.round(0xff+(0xa8-0xff)*k);
+  const g=Math.round(0x8a+(0x00-0x8a)*k);
+  const b=Math.round(0x3d+(0x20-0x3d)*k);
+  return `rgb(${r},${g},${b})`;
+}
+
+// Un NIVEAU = une phase entière (ALLÉES ou LIBRE), longue. Alterne à chaque niveau.
+const LEVEL_LEN=1600, TRANS=80;
+// Ligne de défense basse : un ennemi qui la franchit SE LIBÈRE et fonce sur l'avatar.
+const BREACH=ROWS-7, FREED_FALL=4;
+
+function laneCols(i){ const a=[]; for(let c=0;c<LANEW;c++) a.push(i*LANEW+c); return a; }
+function laneOfCol(x){ return Math.floor(x/LANEW); }
+
+let state, running=false;
+let best=0; try{ best=+(localStorage.getItem('ms_best')||0); }catch(e){}
+document.getElementById('best').textContent=best;
+let globalScore=0; try{ globalScore=+(localStorage.getItem('ms_global')||0); }catch(e){}
+document.getElementById('global').textContent=globalScore;
+
+function makeLanes(){
+  // alterne bonus / ennemi, ordre de départ aléatoire
+  const flip=Math.random()<0.5?0:1;
+  return Array.from({length:LANES},(_,i)=>({type:(i+flip)%2? 'enemy':'bonus'}));
+}
+function newGame(){
+  state={
+    force:5, score:0, cannonX:Math.floor(COLS/2), fireCd:0,
+    bullets:[], targets:[], ebullets:[], pops:[], sparks:[],
+    level:1, mode:'lanes', lanes:makeLanes(), levelCd:LEVEL_LEN, trans:TRANS,
+    spawnCd:30, spawnEvery:64,
+    fall:64, fallCd:64, ebFall:7, ebFallCd:7,
+    freedCd:FREED_FALL, breachFlash:0,
+    flashLaser:0, grow:0, hurt:0, tick:0,
+  };
+  updateHUD();
+}
+
+// ---- Entrées ----
+function move(d){ if(running) state.cannonX=Math.max(0,Math.min(COLS-1,state.cannonX+d)); }
+addEventListener('keydown',e=>{
+  if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A') move(-1);
+  if(e.key==='ArrowRight'||e.key==='d'||e.key==='D') move(1);
+});
+function pointerCol(cx){const r=canvas.getBoundingClientRect();
+  const x=(cx-r.left)*(canvas.width/r.width);
+  return Math.max(0,Math.min(COLS-1,Math.floor((x-GAP)/CELL)));}
+let dragging=false;
+canvas.addEventListener('pointerdown',e=>{dragging=true;if(running)state.cannonX=pointerCol(e.clientX);});
+canvas.addEventListener('pointermove',e=>{if(dragging&&running)state.cannonX=pointerCol(e.clientX);});
+addEventListener('pointerup',()=>dragging=false);
+
+// ---- Spawns ----
+// y=1 : la rangée 0 est réservée à l'afficheur cumulé de chaque allée
+function addGrunt(x,y=1){ // fantassin : tombe en un coup
+  state.targets.push({x,y,type:'enemy',kind:'grunt',hp:1,val:1,hit:0,freed:false});
+}
+function addBrute(x,y=1){ // brute : plus ou moins forte, plusieurs coups
+  const str=3+Math.floor(Math.random()*(3+Math.floor(state.level/2)));
+  state.targets.push({x,y,type:'enemy',kind:'brute',hp:str,val:str,hit:0,freed:false});
+}
+function addEnemy(x){ // mode LIBRE : majorité de fantassins, parfois une brute
+  if(Math.random()<0.72) addGrunt(x); else addBrute(x);
+}
+// mode ALLÉES : la troupe descend en GROUPE COMPACT (rang plein, sans trou)
+function spawnRank(li){
+  const cols=laneCols(li);
+  const depth=Math.random()<0.4?2:1;                 // 1 ou 2 rangs serrés
+  const bruteIdx=Math.random()<0.45?Math.floor(Math.random()*cols.length):-1;
+  for(let d=0;d<depth;d++)
+    cols.forEach((x,i)=>{ (i===bruteIdx&&d===0)?addBrute(x,1+d):addGrunt(x,1+d); });
+}
+function addBonus(x){
+  const r=Math.random(); let op,amt;
+  if(r<0.6){op='+';amt=2+Math.floor(Math.random()*3);}
+  else if(r<0.9){op='+';amt=5+Math.floor(Math.random()*4);}
+  else {op='x';amt=2;}
+  state.targets.push({x,y:1,type:'bonus',hp:1,op,amt});
+}
+function spawn(){
+  if(state.mode==='lanes'){
+    const li=Math.floor(Math.random()*LANES), lane=state.lanes[li];
+    if(lane.type==='bonus'){
+      const cols=laneCols(li), x=cols[Math.floor(Math.random()*cols.length)];
+      addBonus(x);
+    } else spawnRank(li);          // une troupe traverse l'allée
+  }else{
+    const x=Math.floor(Math.random()*COLS);
+    if(Math.random()<0.30) addBonus(x); else addEnemy(x);
+  }
+}
+
+// ---- Tir (dépend du palier) ----
+function avatarRows(){ const f=state.force;
+  if(f>=30) return 4; if(f>=15) return 3; if(f>=5) return 2; return 1; }
+function avatarCols(){ const r=avatarRows()-1, a=[];
+  for(let dx=-r;dx<=r;dx++){const x=state.cannonX+dx; if(x>=0&&x<COLS) a.push(x);} return a; }
+function apexRow(){ return ROWS-avatarRows(); }
+function fire(){
+  const s=state, x=s.cannonX, tier=tierOf(s.force), y=apexRow()-1;
+  const push=(cx,p)=>{ if(cx>=0&&cx<COLS&&y>=0) s.bullets.push({x:cx,y,pierce:!!p}); };
+  switch(tier.shots){
+    case 'single': push(x); break;
+    case 'double': push(x); push(x); break;
+    case 'spread': push(x-1); push(x); push(x+1); break;
+    case 'laser':  push(x-1,1); push(x,1); push(x+1,1); s.flashLaser=3; break;
+  }
+}
+
+// ---- Effets ----
+function gain(n){ state.force+=n; state.score+=n*2; state.grow=Math.min(16,7+n); }
+// un CONTACT ennemi = -1 effectif ; la partie se termine quand l'effectif tombe à 0
+function impact(){
+  state.force-=1; state.hurt=14;
+  burst(state.cannonX, ROWS-avatarRows(), '#ff2a3a', 12);
+  if(state.force<=0){ state.force=0; updateHUD(); gameOver(); }
+}
+function popText(x,y,txt,color){ state.pops.push({x,y,txt,color,life:40}); }
+function burst(x,y,color,n){          // éclat de LEDs à l'impact (lisible sur matrice)
+  for(let i=0;i<n;i++){ const a=Math.random()*Math.PI*2, sp=0.10+Math.random()*0.32;
+    state.sparks.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:12+Math.random()*8,color}); }
+}
+function applyBonus(t){
+  if(t.op==='+'){ gain(t.amt); popText(t.x,t.y,'+'+t.amt,C.bonus); }
+  else { gain(state.force*(t.amt-1)); popText(t.x,t.y,'×'+t.amt,C.bonus); }
+}
+
+// ---- Passage au niveau suivant (alterne le style) ----
+function nextLevel(){
+  state.level++;
+  state.mode = state.mode==='lanes' ? 'free' : 'lanes';
+  if(state.mode==='lanes') state.lanes=makeLanes();
+  state.levelCd = LEVEL_LEN;
+  state.trans = TRANS;
+}
+
+// ---- Boucle ----
+function step(){
+  const s=state; s.tick++;
+  const tier=tierOf(s.force);
+  if(s.trans>0) s.trans--;
+  if(--s.levelCd<=0) nextLevel();
+  if(s.grow>0) s.grow--;
+  if(s.hurt>0) s.hurt--;
+
+  if(--s.fireCd<=0){ fire(); s.fireCd=tier.fireRate; }
+  for(const b of s.bullets) b.y--;
+  s.bullets=s.bullets.filter(b=>b.y>=0);
+
+  // pas de spawn pendant la transition
+  if(s.trans<=0 && --s.spawnCd<=0){ spawn(); s.spawnCd=s.spawnEvery; }
+
+  const cx=s.cannonX, cols=avatarCols(), colSet=new Set(cols);
+  const bottom=ROWS-avatarRows();
+  // chute normale (les ennemis "libérés" sont gérés à part, en accéléré)
+  if(--s.fallCd<=0){
+    s.fallCd=s.fall;
+    for(const t of s.targets){
+      if(t.dying) continue;
+      if(t.type==='enemy' && t.freed) continue;
+      t.y++;
+      if(t.type==='enemy'){
+        if(Math.random()<0.10) s.ebullets.push({x:t.x,y:t.y+1});
+        if(t.y>=BREACH && !t.freed){ t.freed=true; s.breachFlash=16; } // FRANCHIT la ligne -> se libère
+      }
+      // seuls les BONUS se ramassent en bas (au contact de l'avatar) ; sinon ils passent
+      if(t.type==='bonus' && t.y>=bottom){
+        if(colSet.has(t.x)) applyBonus(t);
+        t.dead=true;
+      }
+    }
+    s.targets=s.targets.filter(t=>!t.dead);
+  }
+  // ennemis LIBÉRÉS : ils SORTENT de leur colonne et convergent vers l'avatar -> -1 vie au contact
+  if(--s.freedCd<=0){
+    s.freedCd=FREED_FALL;
+    for(const t of s.targets){
+      if(!(t.type==='enemy'&&t.freed)||t.dying) continue;
+      if(t.x<cx) t.x++; else if(t.x>cx) t.x--;    // quitte sa colonne pour viser l'avatar
+      t.y++;
+      if(t.y>=bottom){ impact(); popText(t.x,t.y,'-1','#ff2a3a'); t.dead=true; }
+    }
+    s.targets=s.targets.filter(t=>!t.dead);
+  }
+  if(s.breachFlash>0) s.breachFlash--;
+
+  if(--s.ebFallCd<=0){
+    s.ebFallCd=s.ebFall;
+    for(const e of s.ebullets){
+      e.y++;
+      if(e.y>=ROWS-avatarRows()){ if(colSet.has(e.x)){ impact(); popText(e.x,ROWS-avatarRows(),'-1','#ff2a3a'); } e.dead=true; }
+    }
+    s.ebullets=s.ebullets.filter(e=>!e.dead);
+  }
+
+  // collision balle -> ENNEMI le plus proche (les BONUS ne se tirent pas : ramassés au contact)
+  for(const b of s.bullets){
+    if(b.dead) continue;
+    let hit=null;
+    for(const t of s.targets){
+      if(t.dead||t.dying||t.type!=='enemy'||t.x!==b.x) continue;
+      if(t.y===b.y || t.y===b.y+1){ if(!hit||t.y>hit.y) hit=t; } // le plus proche de l'avatar
+    }
+    if(!hit) continue;
+    if(!b.pierce) b.dead=true;                       // le tir est STOPPÉ par ce qu'il touche
+    hit.hp--; hit.hit=6; s.score+=1;                 // enfoncement progressif
+    burst(hit.x,hit.y,'#ffd9a0',4);
+    if(hit.hp<=0 && !hit.dying){ hit.dying=12; s.score+=3; burst(hit.x,hit.y,C.enemy,14); } // disparition progressive
+  }
+  s.bullets=s.bullets.filter(b=>!b.dead);
+  // maj éclats, flash, disparition progressive
+  for(const t of s.targets){
+    if(t.hit>0) t.hit--;
+    if(t.dying){ t.dying--; if(t.dying<=0) t.dead=true; }
+  }
+  s.targets=s.targets.filter(t=>!t.dead);
+  for(const p of s.sparks){ p.x+=p.vx; p.y+=p.vy; p.life--; }
+  s.sparks=s.sparks.filter(p=>p.life>0);
+
+  const d=Math.floor(s.score/150)+(s.level-1)*2;   // difficulté monte avec score ET niveau
+  s.fall=Math.max(24,64-d*2);                        // arrivée plus lente -> progression plus longue
+  s.spawnEvery=Math.max(30,64-d*2);
+  s.ebFall=Math.max(4,7-Math.floor(d/3));
+
+  for(const p of s.pops) p.life--;
+  s.pops=s.pops.filter(p=>p.life>0);
+  if(s.flashLaser>0) s.flashLaser--;
+  updateHUD();
+}
+
+// ---- Rendu ----
+function drawLed(x,y,color,glow=false,scale=1){
+  const px=GAP+x*CELL,py=GAP+y*CELL,size=LED*scale,off=(LED-size)/2;
+  ctx.shadowBlur=glow?12:0; ctx.shadowColor=color;
+  ctx.fillStyle=color; roundRect(px+off,py+off,size,size,4); ctx.fill(); ctx.shadowBlur=0;
+}
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function label(x,y,txt,color,size=0.7){
+  ctx.fillStyle=color; ctx.font=`bold ${LED*size}px monospace`;
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(txt, GAP+x*CELL+LED/2, GAP+y*CELL+LED/2+1);
+}
+function bgColor(x){
+  if(state.mode!=='lanes') return C.off;
+  const lane=state.lanes[laneOfCol(x)];
+  // séparateur entre couloirs
+  if(x% LANEW===0 && x!==0) {/* garde la couleur du couloir */}
+  return lane.type==='bonus'?C.laneBonus:C.laneEnemy;
+}
+// Afficheur cumulé en haut de chaque allée (lisible sur matrice) :
+// une seule valeur par allée = somme de son contenu.
+function drawHeaders(){
+  for(let i=0;i<LANES;i++){
+    const cols=laneCols(i);
+    let eSum=0,bSum=0;
+    for(const t of state.targets){
+      if(t.dying||t.x<cols[0]||t.x>cols[cols.length-1]) continue;
+      if(t.type==='enemy') eSum+=t.val; else bSum+=t.amt;
+    }
+    let txt=null,color;
+    if(eSum>0){ txt=eSum; color=C.enemy; }        // menace prioritaire
+    else if(bSum>0){ txt='+'+bSum; color=C.bonus; }
+    if(txt===null) continue;
+    const cx=i*LANEW+(LANEW-1)/2;
+    // fond sombre derrière le chiffre pour le détacher
+    ctx.fillStyle='rgba(0,0,0,.55)';
+    ctx.fillRect(GAP+cols[0]*CELL, GAP-2, LANEW*CELL-GAP, CELL);
+    label(cx,0,txt,color,0.7);
+  }
+}
+function drawAvatar(){
+  const s=state, tier=tierOf(s.force), rows=avatarRows(), cx=s.cannonX;
+  // flash : blanc quand on grossit, rouge quand on encaisse
+  let col=tier.color, sc=1;
+  if(s.hurt>0){ col = (s.hurt%4<2)?'#ff4d5e':tier.color; }
+  else if(s.grow>0){ col='#ffffff'; sc=1.0+0.06*(s.grow/16); }
+  for(let r=0;r<rows;r++){
+    const y=ROWS-1-r, half=rows-1-r;
+    for(let dx=-half;dx<=half;dx++){ const x=cx+dx; if(x>=0&&x<COLS) drawLed(x,y,col,true,sc); }
+  }
+  label(cx, ROWS-rows, s.force, '#04120a', Math.min(0.8,0.5+rows*0.1));
+}
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++) drawLed(x,y,bgColor(x));
+  const s=state;
+  // ligne de défense basse : discrète normalement, flash rouge/blanc quand on la franchit
+  { const bf=s.breachFlash>0, blink=(s.tick%4<2);
+    for(let x=0;x<COLS;x++)
+      drawLed(x,BREACH, bf?(blink?'#ffffff':'#ff2a3a'):'#3a0e12', bf, bf?0.9:0.35);
+  }
+  if(s.flashLaser>0) for(let y=0;y<apexRow();y++)
+    for(const dx of [-1,0,1]){const x=s.cannonX+dx; if(x>=0&&x<COLS) drawLed(x,y,C.laser,true,0.3);}
+  for(const t of s.targets){
+    if(t.type==='enemy'){
+      if(t.dying){                                  // disparition progressive : rétrécit + s'estompe
+        const k=t.dying/12;
+        ctx.globalAlpha=k;
+        drawLed(t.x,t.y,'#ffd9a0',true,0.3+1.0*k);
+        ctx.globalAlpha=1; continue;
+      }
+      const brute=t.kind==='brute';
+      const baseScale=brute?1.0:0.7;               // brute = grosse, fantassin = petit
+      let base=brute?bruteColor(t.val):C.enemy, sc=baseScale*(0.5+0.5*(t.hp/t.val));
+      if(t.freed){ base=(s.tick%4<2)?'#ffffff':'#ff2a3a'; sc=Math.max(sc,brute?1.0:0.85); } // libéré : clignote, fonce
+      if(t.hit>0) base='#ffffff';
+      drawLed(t.x,t.y, base, true, sc);
+    }else drawLed(t.x,t.y,C.bonus,true);
+  }
+  for(const p of s.sparks){ ctx.globalAlpha=Math.max(0,p.life/18); drawLed(p.x,p.y,p.color,true,0.4); ctx.globalAlpha=1; }
+  drawHeaders();
+  for(const e of s.ebullets) drawLed(e.x,e.y,C.ebullet,true,0.6);
+  for(const b of s.bullets) drawLed(b.x,b.y,b.pierce?C.laser:C.bullet,true,0.5);
+  drawAvatar();
+  for(const p of s.pops){ ctx.globalAlpha=Math.min(1,p.life/25);
+    label(p.x, p.y-(40-p.life)/14, p.txt, p.color, 0.55); ctx.globalAlpha=1; }
+  // bandeau de transition de phase
+  if(s.trans>0){
+    ctx.globalAlpha=Math.min(1,s.trans/30);
+    ctx.fillStyle='rgba(5,5,8,.78)'; ctx.fillRect(0,canvas.height/2-42,canvas.width,84);
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillStyle='#e6e6f0'; ctx.font='bold 22px "Segoe UI",sans-serif';
+    ctx.fillText('NIVEAU '+s.level, canvas.width/2, canvas.height/2-14);
+    const txt=s.mode==='lanes'?'▚ ALLÉES ▚':'✦ LIBRE ✦';
+    ctx.fillStyle=s.mode==='lanes'?C.bonus:'#ffcf4d'; ctx.font='bold 26px "Segoe UI",sans-serif';
+    ctx.fillText(txt, canvas.width/2, canvas.height/2+16);
+    ctx.globalAlpha=1;
+  }
+}
+
+// ---- Loop / HUD ----
+function loop(){ if(!running) return; step(); draw(); requestAnimationFrame(loop); }
+const overlay=document.getElementById('overlay');
+function updateHUD(){
+  document.getElementById('fval').textContent=state.force;
+  document.getElementById('score').textContent=state.score;
+  const modeTxt=state.mode==='lanes'?'ALLÉES':'LIBRE';
+  document.getElementById('tier').textContent='Niv '+state.level+'  ·  '+tierOf(state.force).name+'  ·  '+modeTxt;
+}
+function start(){ newGame(); running=true; overlay.classList.add('hidden'); loop(); }
+function gameOver(){
+  running=false;
+  if(state.score>best){ best=state.score; try{ localStorage.setItem('ms_best',best); }catch(e){} }
+  document.getElementById('best').textContent=best;
+  globalScore+=state.score; try{ localStorage.setItem('ms_global',globalScore); }catch(e){}
+  document.getElementById('global').textContent=globalScore;
+  overlay.innerHTML=`<div class="big">EFFECTIF À ZÉRO</div>
+    <p>Score : <b style="color:var(--accent)">${state.score}</b><br>Meilleur : <b style="color:#ffcf4d">${best}</b> · Global : <b style="color:#ffcf4d">${globalScore}</b></p>
+    <button id="startBtn">Rejouer</button>`;
+  overlay.classList.remove('hidden');
+  document.getElementById('startBtn').onclick=start;
+}
+document.getElementById('startBtn').onclick=start;
+newGame(); draw();
+</script>
+</body>
+</html>

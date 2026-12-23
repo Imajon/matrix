@@ -1,0 +1,15 @@
+build/
+.venv/
+venv/
+__pycache__/
+node_modules/
+*.bin
+*.so
+*.log
+*.err
+*.wav
+*.mp4
+cle.txt
+clef.txt
+token.txt
+tokens.csv

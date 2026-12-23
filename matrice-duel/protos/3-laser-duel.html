@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Matrice Duel — Laser</title>
+<style>
+  :root{--bg:#0a0a0f;--panel:#12121c;--accent:#39d353;--text:#e6e6f0;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:0;text-transform:uppercase;font-weight:600;}
+  #hud{display:flex;gap:30px;font-variant-numeric:tabular-nums;font-size:13px;align-items:center;}
+  #hud .lab{color:#8a8aa0;} #hud .p1 b{color:#39d353;} #hud .p2 b{color:#38d0ff;}
+  #hud b{font-size:19px;font-weight:800;}
+  #stage{position:relative;border-radius:14px;background:var(--panel);
+    padding:10px;box-shadow:0 10px 40px rgba(0,0,0,.6),inset 0 0 0 1px #222;max-width:96vw;}
+  canvas{display:block;border-radius:6px;background:#050508;image-rendering:pixelated;width:100%;height:auto;}
+  #overlay{position:absolute;inset:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;background:rgba(5,5,8,.9);
+    border-radius:6px;text-align:center;padding:20px;}
+  #overlay.hidden{display:none;}
+  #overlay p{margin:0;max-width:560px;line-height:1.6;color:#b7b7c9;font-size:13px;}
+  .big{font-size:24px;color:var(--text);letter-spacing:1px;}
+  button{background:var(--accent);color:#04120a;border:0;padding:11px 26px;
+    border-radius:99px;font-size:15px;font-weight:700;cursor:pointer;letter-spacing:.5px;}
+  button:active{transform:scale(.96);}
+  kbd{background:#1c1c28;border:1px solid #333;border-radius:5px;padding:1px 7px;font-size:12px;color:#cfcfe0;}
+  #hint{font-size:12px;color:#55556a;} .k1{color:#39d353;font-weight:700;} .k2{color:#38d0ff;font-weight:700;}
+  a.back{position:fixed;top:12px;left:14px;color:#55556a;font-size:12px;text-decoration:none;}
+</style>
+</head>
+<body>
+  <a class="back" href="index.html">← protos</a>
+  <h1>Matrice&nbsp;Duel — Laser</h1>
+  <div id="hud">
+    <span class="p1"><span class="lab">J1 boucliers</span> <b id="h1">5</b></span>
+    <span style="color:#6b6b85;letter-spacing:2px">VS</span>
+    <span class="p2"><b id="h2">5</b> <span class="lab">boucliers J2</span></span>
+  </div>
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <div class="big">LASER DUEL</div>
+      <p>Ton canon <b>balaie</b> verticalement en continu. Appuie pour <b>tirer</b> un rayon
+      droit devant. Le noyau adverse <b>bouge aussi</b> : touche-le pour lui retirer un
+      bouclier. Deux rayons qui se croisent <b>s'annulent</b>. Petit délai de recharge
+      après chaque tir. <b>Vide les 5 boucliers</b> adverses.<br><br>
+      <span class="k1">J1</span> : <kbd>F</kbd>/<kbd>Espace</kbd> tirer &nbsp;·&nbsp;
+      <span class="k2">J2</span> : <kbd>J</kbd>/<kbd>Entrée</kbd> tirer</p>
+      <button id="startBtn">Commencer</button>
+      <div id="hint">Échap pour rejouer</div>
+    </div>
+  </div>
+<script>
+/* MATRICE DUEL — LASER (192×64, 1 bouton/joueur)
+   Canon qui balaie en Y ; appui = rayon horizontal. Noyaux mobiles.
+   Rayons croisés s'annulent. Logique pixels/grille -> ESP32/FastLED. */
+const PANEL=64,PANELS=3,FW=PANEL*PANELS,FH=PANEL,S=5;
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+canvas.width=FW*S;canvas.height=FH*S;
+const CFG={ CANNON_X1:2, CANNON_X2:FW-3, sweep:0.9, coreSpeed1:0.7, coreSpeed2:0.9,
+  beamSpeed:5, cooldown:20, shields:5, coreH:6 };
+function hsv(h,s,v){h=(h%256+256)%256;s/=255;v/=255;const c=v*s,hp=h/256*6,x=c*(1-Math.abs(hp%2-1)),m=v-c;
+  let r,g,b;if(hp<1)[r,g,b]=[c,x,0];else if(hp<2)[r,g,b]=[x,c,0];else if(hp<3)[r,g,b]=[0,c,x];
+  else if(hp<4)[r,g,b]=[0,x,c];else if(hp<5)[r,g,b]=[x,0,c];else[r,g,b]=[c,0,x];
+  const to=n=>('0'+Math.round((n+m)*255).toString(16)).slice(-2);return'#'+to(r)+to(g)+to(b);}
+const HUE1=96,HUE2=150,COL={bg:'#050508',sep:'#0c0c14',c1:'#39d353',c2:'#38d0ff',beam:'#fff2a8',core:'#ffffff',hit:'#ff4d5e'};
+let running=false,raf=null,state=null;
+function makeP(x,dir,hue,cs){return{ x, dir, hue, aim:Math.random()*FH, aimDir:1,
+  coreY:FH/2, coreDir:Math.random()<.5?1:-1, coreSpd:cs, shields:CFG.shields, cd:0 };}
+function newState(){return{ p1:makeP(CFG.CANNON_X1,1,HUE1,CFG.coreSpeed1), p2:makeP(CFG.CANNON_X2,-1,HUE2,CFG.coreSpeed2),
+  beams:[], sparks:[], t:0, over:false, shake:0 };}
+
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(k==='escape'){endGame(0,true);return;}
+  if(k===' '||k==='enter')e.preventDefault();
+  if(!running){if(k===' '||k==='enter'||k==='f'||k==='j')start();return;}
+  if(e.repeat)return;
+  if(k==='f'||k===' ')fire(state.p1); if(k==='j'||k==='enter')fire(state.p2);
+});
+function fire(p){ if(p.cd>0)return; p.cd=CFG.cooldown;
+  state.beams.push({ x:p.x+p.dir, y:Math.round(p.aim), vx:p.dir*CFG.beamSpeed, owner:p===state.p1?1:2, hue:p.hue });
+}
+function update(){ const st=st0(); st.t++; if(st.shake>0)st.shake--;
+  for(const p of[st.p1,st.p2]){
+    p.aim+=p.aimDir*CFG.sweep; if(p.aim<=0){p.aim=0;p.aimDir=1;} if(p.aim>=FH-1){p.aim=FH-1;p.aimDir=-1;}
+    p.coreY+=p.coreDir*p.coreSpd; if(p.coreY<=CFG.coreH){p.coreY=CFG.coreH;p.coreDir=1;} if(p.coreY>=FH-CFG.coreH){p.coreY=FH-CFG.coreH;p.coreDir=-1;}
+    if(p.cd>0)p.cd--;
+  }
+  for(const b of st.beams){ b.px=b.x; b.x+=b.vx; }
+  // annulation rayons croisés
+  for(let i=0;i<st.beams.length;i++)for(let j=i+1;j<st.beams.length;j++){
+    const a=st.beams[i],c=st.beams[j]; if(a.owner===c.owner||a.dead||c.dead)continue;
+    if(Math.abs(a.y-c.y)<=1 && (a.x-c.x)*(a.px-c.px)<=0){ a.dead=c.dead=true;
+      addSpark((a.x+c.x)/2,a.y,COL.core,10); st.shake=4; }
+  }
+  for(const b of st.beams){ if(b.dead)continue;
+    const foe=b.owner===1?st.p2:st.p1;
+    if((b.owner===1&&b.x>=foe.x)||(b.owner===2&&b.x<=foe.x)){
+      if(Math.abs(b.y-foe.coreY)<=CFG.coreH){ foe.shields--; addSpark(foe.x,foe.coreY,COL.hit,14); st.shake=6;
+        if(foe.shields<=0)endGame(b.owner); }
+      b.dead=true;
+    }
+    if(b.x<-2||b.x>FW+2)b.dead=true;
+  }
+  st.beams=st.beams.filter(b=>!b.dead);
+  for(const k of st.sparks){k.x+=k.vx;k.y+=k.vy;k.life--;}
+  st.sparks=st.sparks.filter(k=>k.life>0);
+}
+function addSpark(x,y,c,n){for(let i=0;i<n;i++)state.sparks.push({x,y,vx:(Math.random()-.5)*2.4,vy:(Math.random()-.5)*2.4,life:16,c});}
+function st0(){return state;}
+function px(x,y,col,a=1){ctx.globalAlpha=a;ctx.fillStyle=col;ctx.fillRect(Math.round(x)*S,Math.round(y)*S,S-1,S-1);}
+function drawCannon(p){ const c=p===state.p1?COL.c1:COL.c2;
+  // corps du canon (colonne au bord)
+  for(let y=0;y<FH;y++) px(p.x,y,hsv(p.hue,120,60),0.5);
+  // viseur qui balaie
+  const ay=Math.round(p.aim); for(let i=0;i<3;i++) px(p.x+p.dir*i, ay, p.cd>0?'#555':c, p.cd>0?0.4:0.95);
+  // trait de visée fantôme
+  for(let x=0;x<FW;x+=6) px(p.x+p.dir*0+ (p===state.p1?x:-0), 0,'#000',0); // no-op garde-fou
+  // noyau (cible)
+  for(let dy=-CFG.coreH;dy<=CFG.coreH;dy++){ const a=1-Math.abs(dy)/(CFG.coreH+1);
+    px(p.x - p.dir*1, p.coreY+dy, COL.core, a*0.9); px(p.x - p.dir*2, p.coreY+dy, c, a*0.7); }
+}
+function draw(){ const st=state; const sh=st.shake>0?(Math.random()*2-1)*st.shake:0;
+  ctx.save(); ctx.translate(sh,0);
+  ctx.globalAlpha=1;ctx.fillStyle=COL.bg;ctx.fillRect(-8,0,canvas.width+16,canvas.height);
+  ctx.fillStyle=COL.sep;for(let i=1;i<PANELS;i++)ctx.fillRect(i*PANEL*S-1,0,2,canvas.height);
+  drawCannon(st.p1);drawCannon(st.p2);
+  for(const b of st.beams){ const c=b.owner===1?COL.c1:COL.c2;
+    px(b.x,b.y,COL.beam,1); for(let k=1;k<=4;k++) px(b.x-b.vx/CFG.beamSpeed*k,b.y,c,0.5-k*0.1); }
+  for(const k of st.sparks) px(k.x,k.y,k.c,Math.max(0,k.life/16));
+  // jauges boucliers
+  for(let i=0;i<CFG.shields;i++){ px(4+i*2,2, i<st.p1.shields?COL.c1:'#222',1); px(FW-5-i*2,2,i<st.p2.shields?COL.c2:'#222',1); }
+  ctx.restore();
+}
+function loop(){if(!running)return;update();draw();syncHud();raf=requestAnimationFrame(loop);}
+function start(){state=newState();running=true;document.getElementById('overlay').classList.add('hidden');cancelAnimationFrame(raf);loop();}
+function endGame(w,manual=false){ if(state&&state.over&&!manual)return; if(state)state.over=true;
+  running=false;cancelAnimationFrame(raf);
+  const ov=document.getElementById('overlay'),t=ov.querySelector('.big'),p=ov.querySelector('p');
+  if(!manual){ t.textContent=w===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE'; t.style.color=w===1?'#39d353':'#38d0ff';
+    p.innerHTML='Boucliers adverses détruits. <b>Rejouer ?</b>'; document.getElementById('startBtn').textContent='Rejouer';
+  }else{ t.textContent='LASER DUEL'; t.style.color=''; document.getElementById('startBtn').textContent='Commencer'; }
+  ov.classList.remove('hidden');
+}
+function syncHud(){document.getElementById('h1').textContent=state?Math.max(0,state.p1.shields):5;document.getElementById('h2').textContent=state?Math.max(0,state.p2.shields):5;}
+document.getElementById('startBtn').addEventListener('click',start);
+state=newState();
+(function idle(){if(running)return;state.t++;
+  for(const p of[state.p1,state.p2]){p.aim+=p.aimDir*CFG.sweep;if(p.aim<=0){p.aim=0;p.aimDir=1;}if(p.aim>=FH-1){p.aim=FH-1;p.aimDir=-1;}
+    p.coreY+=p.coreDir*p.coreSpd;if(p.coreY<=CFG.coreH){p.coreY=CFG.coreH;p.coreDir=1;}if(p.coreY>=FH-CFG.coreH){p.coreY=FH-CFG.coreH;p.coreDir=-1;}}
+  draw();requestAnimationFrame(idle);})();
+</script>
+</body>
+</html>

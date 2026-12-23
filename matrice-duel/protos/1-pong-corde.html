@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Matrice Duel — Pong-corde</title>
+<style>
+  :root{--bg:#0a0a0f;--panel:#12121c;--accent:#39d353;--text:#e6e6f0;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:0;text-transform:uppercase;font-weight:600;}
+  #hud{display:flex;gap:30px;font-variant-numeric:tabular-nums;font-size:13px;align-items:center;}
+  #hud .lab{color:#8a8aa0;} #hud .p1 b{color:#39d353;} #hud .p2 b{color:#38d0ff;}
+  #hud b{font-size:19px;font-weight:800;}
+  #stage{position:relative;border-radius:14px;background:var(--panel);
+    padding:10px;box-shadow:0 10px 40px rgba(0,0,0,.6),inset 0 0 0 1px #222;max-width:96vw;}
+  canvas{display:block;border-radius:6px;background:#050508;image-rendering:pixelated;width:100%;height:auto;}
+  #overlay{position:absolute;inset:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;background:rgba(5,5,8,.9);
+    border-radius:6px;text-align:center;padding:20px;}
+  #overlay.hidden{display:none;}
+  #overlay p{margin:0;max-width:560px;line-height:1.6;color:#b7b7c9;font-size:13px;}
+  .big{font-size:24px;color:var(--text);letter-spacing:1px;}
+  button{background:var(--accent);color:#04120a;border:0;padding:11px 26px;
+    border-radius:99px;font-size:15px;font-weight:700;cursor:pointer;letter-spacing:.5px;}
+  button:active{transform:scale(.96);}
+  kbd{background:#1c1c28;border:1px solid #333;border-radius:5px;padding:1px 7px;font-size:12px;color:#cfcfe0;}
+  #hint{font-size:12px;color:#55556a;} .k1{color:#39d353;font-weight:700;} .k2{color:#38d0ff;font-weight:700;}
+  a.back{position:fixed;top:12px;left:14px;color:#55556a;font-size:12px;text-decoration:none;}
+</style>
+</head>
+<body>
+  <a class="back" href="index.html">← protos</a>
+  <h1>Matrice&nbsp;Duel — Pong-corde</h1>
+  <div id="hud">
+    <span class="p1"><span class="lab">J1</span> <b id="h1">0</b></span>
+    <span style="color:#6b6b85;letter-spacing:2px">VS</span>
+    <span class="p2"><b id="h2">0</b> <span class="lab">J2</span></span>
+  </div>
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <div class="big">PONG-CORDE</div>
+      <p>La balle rebondit d'un camp à l'autre. Ta raquette <b>oscille toute seule</b>
+      de haut en bas. Appuie pour la <b>figer</b> au bon endroit et renvoyer la balle
+      pile quand elle arrive. Rate = point pour l'adversaire. <b>Premier à 7</b>.<br><br>
+      <span class="k1">J1</span> : <kbd>F</kbd>/<kbd>Espace</kbd> figer &nbsp;·&nbsp;
+      <span class="k2">J2</span> : <kbd>J</kbd>/<kbd>Entrée</kbd> figer</p>
+      <button id="startBtn">Commencer</button>
+      <div id="hint">Échap pour rejouer</div>
+    </div>
+  </div>
+<script>
+/* MATRICE DUEL — PONG-CORDE (192×64, 1 bouton/joueur)
+   Raquette qui oscille en continu ; appui = fige N frames pour intercepter.
+   Logique pixels/grille -> portage ESP32/FastLED direct. */
+const PANEL=64,PANELS=3,FW=PANEL*PANELS,FH=PANEL,S=5;
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+canvas.width=FW*S;canvas.height=FH*S;
+const CFG={ PAD_H:14, PAD_X1:3, PAD_X2:FW-4, padSpeed:1.1, freezeFrames:34,
+  ballSpeed:1.7, ballSpeedUp:1.06, ballMax:3.2, winScore:7 };
+function hsv(h,s,v){h=(h%256+256)%256;s/=255;v/=255;const c=v*s,hp=h/256*6,x=c*(1-Math.abs(hp%2-1)),m=v-c;
+  let r,g,b;if(hp<1)[r,g,b]=[c,x,0];else if(hp<2)[r,g,b]=[x,c,0];else if(hp<3)[r,g,b]=[0,c,x];
+  else if(hp<4)[r,g,b]=[0,x,c];else if(hp<5)[r,g,b]=[x,0,c];else[r,g,b]=[c,0,x];
+  const to=n=>('0'+Math.round((n+m)*255).toString(16)).slice(-2);return'#'+to(r)+to(g)+to(b);}
+const HUE1=96,HUE2=150,COL={bg:'#050508',sep:'#0c0c14',ball:'#fff2a8',core:'#ffffff'};
+let running=false,raf=null,state=null;
+
+function makePad(x,hue){return{x,hue,y:(FH-CFG.PAD_H)/2,dir:1,freeze:0};}
+function newState(){const st={ p1:makePad(CFG.PAD_X1,HUE1), p2:makePad(CFG.PAD_X2,HUE2),
+  ball:null, s1:0,s2:0, t:0, over:false, sparks:[], serveTimer:40, serveDir:Math.random()<.5?1:-1 };
+  return st;}
+function serve(st){ st.ball={ x:FW/2, y:FH/2, vx:CFG.ballSpeed*st.serveDir,
+  vy:(Math.random()*2-1)*1.1, spd:CFG.ballSpeed }; }
+
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(k==='escape'){endGame(0,true);return;}
+  if(k===' '||k==='enter')e.preventDefault();
+  if(!running){if(k===' '||k==='enter'||k==='f'||k==='j')start();return;}
+  if(e.repeat)return;
+  if(k==='f'||k===' ')state.p1.freeze=CFG.freezeFrames;
+  if(k==='j'||k==='enter')state.p2.freeze=CFG.freezeFrames;
+});
+
+function update(){ const st=state; st.t++;
+  for(const p of [st.p1,st.p2]){
+    if(p.freeze>0){p.freeze--;}
+    else{ p.y+=p.dir*CFG.padSpeed;
+      if(p.y<=0){p.y=0;p.dir=1;} if(p.y+CFG.PAD_H>=FH){p.y=FH-CFG.PAD_H;p.dir=-1;} }
+  }
+  if(!st.ball){ if(--st.serveTimer<=0) serve(st); }
+  else{ const b=st.ball; b.x+=b.vx; b.y+=b.vy;
+    if(b.y<=0){b.y=0;b.vy=Math.abs(b.vy);} if(b.y>=FH-1){b.y=FH-1;b.vy=-Math.abs(b.vy);}
+    // raquette J1 (gauche)
+    if(b.vx<0 && b.x<=CFG.PAD_X1+1){ const p=st.p1;
+      if(b.y>=p.y-1 && b.y<=p.y+CFG.PAD_H){ bounce(b,p,1); } }
+    if(b.vx>0 && b.x>=CFG.PAD_X2){ const p=st.p2;
+      if(b.y>=p.y-1 && b.y<=p.y+CFG.PAD_H){ bounce(b,p,-1); } }
+    if(b.x<-1){ st.s2++; point(st,-1); }
+    if(b.x>FW+1){ st.s1++; point(st,1); }
+  }
+  for(const k of st.sparks){k.x+=k.vx;k.y+=k.vy;k.vy+=0.05;k.life--;}
+  st.sparks=st.sparks.filter(k=>k.life>0);
+}
+function bounce(b,p,sign){ const rel=(b.y-(p.y+CFG.PAD_H/2))/(CFG.PAD_H/2); // -1..1
+  b.spd=Math.min(CFG.ballMax,b.spd*CFG.ballSpeedUp);
+  b.vx=sign*b.spd; b.vy=rel*1.9 + (p.freeze>0?0:p.dir*0.3);
+  b.x=sign>0?CFG.PAD_X1+2:CFG.PAD_X2-1;
+  for(let i=0;i<7;i++)state.sparks.push({x:b.x,y:b.y,vx:sign*Math.random(),vy:(Math.random()-.5)*1.4,life:12,hue:p.hue});
+}
+function point(st,dir){ st.ball=null; st.serveTimer=45; st.serveDir=dir; // perdant sert
+  if(st.s1>=CFG.winScore){endGame(1);return;} if(st.s2>=CFG.winScore){endGame(2);return;} }
+
+function px(x,y,col,a=1){ctx.globalAlpha=a;ctx.fillStyle=col;ctx.fillRect(Math.round(x)*S,Math.round(y)*S,S-1,S-1);}
+function drawPad(p){ const lit=hsv(p.hue,110,255),fill=hsv(p.hue,220,235),fr=p.freeze>0;
+  for(let j=0;j<CFG.PAD_H;j++)for(let i=0;i<2;i++) px(p.x+i,p.y+j, i===0?fill:lit, fr?1:0.85);
+  if(fr){ for(let j=-1;j<=CFG.PAD_H;j++) px(p.x+(p.x<FW/2?2:-1),p.y+j,COL.core,0.25+0.25*Math.sin(state.t*0.4)); }
+}
+function draw(){ ctx.globalAlpha=1;ctx.fillStyle=COL.bg;ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle=COL.sep;for(let i=1;i<PANELS;i++)ctx.fillRect(i*PANEL*S-1,0,2,canvas.height);
+  for(let y=0;y<FH;y+=4) px(FW/2,y,'#141422',1);
+  drawPad(state.p1);drawPad(state.p2);
+  if(state.ball){ const b=state.ball; px(b.x,b.y,COL.ball,1);
+    px(b.x-Math.sign(b.vx),b.y,COL.ball,0.4); px(b.x,b.y,COL.core,0.6); }
+  for(const k of state.sparks) px(k.x,k.y,hsv(k.hue,180,255),Math.max(0,k.life/12));
+}
+function loop(){if(!running)return;update();draw();syncHud();raf=requestAnimationFrame(loop);}
+function start(){state=newState();running=true;document.getElementById('overlay').classList.add('hidden');cancelAnimationFrame(raf);loop();}
+function endGame(w,manual=false){ if(state&&state.over&&!manual)return; if(state)state.over=true;
+  running=false;cancelAnimationFrame(raf);
+  const ov=document.getElementById('overlay'),t=ov.querySelector('.big'),p=ov.querySelector('p');
+  if(!manual){ t.textContent=w===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE'; t.style.color=w===1?'#39d353':'#38d0ff';
+    p.innerHTML='Score atteint. <b>Rejouer ?</b>'; document.getElementById('startBtn').textContent='Rejouer';
+  }else{ t.textContent='PONG-CORDE'; t.style.color=''; document.getElementById('startBtn').textContent='Commencer'; }
+  ov.classList.remove('hidden');
+}
+function syncHud(){document.getElementById('h1').textContent=state?state.s1:0;document.getElementById('h2').textContent=state?state.s2:0;}
+document.getElementById('startBtn').addEventListener('click',start);
+state=newState();
+(function idle(){if(running)return;state.t++;
+  for(const p of[state.p1,state.p2]){p.y+=p.dir*CFG.padSpeed;if(p.y<=0){p.y=0;p.dir=1;}if(p.y+CFG.PAD_H>=FH){p.y=FH-CFG.PAD_H;p.dir=-1;}}
+  draw();requestAnimationFrame(idle);})();
+</script>
+</body>
+</html>

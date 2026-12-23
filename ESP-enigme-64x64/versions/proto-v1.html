@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8">
+<title>ENIGME 4x64 — proto</title>
+<style>
+  body{margin:0;background:#050505;color:#8a857a;font:13px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;padding:24px 12px}
+  h1{font-weight:300;letter-spacing:.3em;font-size:14px;margin:0 0 18px;color:#cfc8b4}
+  #row{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
+  .p{text-align:center}
+  canvas{background:#000;border:1px solid #1a1a1a;cursor:pointer;display:block}
+  .p small{display:block;margin-top:6px;letter-spacing:.2em;font-size:10px}
+  #help{margin-top:18px;max-width:900px;text-align:center;font-size:12px}
+  button{background:none;border:1px solid #333;color:#8a857a;padding:4px 12px;margin:0 4px;cursor:pointer}
+</style>
+<h1>ENIGME · 4 MATRICES</h1>
+<div id="row"></div>
+<div id="help">Clic sur une matrice (ou touches <b>1 2 3 4</b>) = un passage de badge sur cette borne.
+Idle → 1er badge = question → chaque badge suivant = +1 → 5 s sans badge = réponse.
+Les 4 bornes validées → finale commune.<br><br>
+<button onclick="P.forEach(p=>p.reset())">tout remettre en idle</button>
+<button onclick="P.forEach(p=>p.cheat())">forcer 4 réussites</button></div>
+<script>
+const W=64, PITCH=4, N=4, FPS=50;
+const IV=[235,226,205], TE=[70,200,215], GO=[255,190,90], RO=[205,75,90];
+const FONT=[[0,0,0,0,0,0,0],[0x04,0x04,0x04,0x04,0x04,0x00,0x04],[0,0,0,0,0,0,0],[0x0A,0x0A,0x1F,0x0A,0x1F,0x0A,0x0A],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0x00,0x04,0x15,0x0E,0x15,0x04,0x00],[0x00,0x04,0x04,0x1F,0x04,0x04,0x00],[0,0,0,0,0,0,0],[0x00,0x00,0x00,0x1F,0x00,0x00,0x00],[0x00,0x00,0x00,0x00,0x00,0x06,0x06],[0x01,0x02,0x02,0x04,0x08,0x08,0x10],[0x0E,0x11,0x13,0x15,0x19,0x11,0x0E],[0x04,0x0C,0x04,0x04,0x04,0x04,0x0E],[0x0E,0x11,0x01,0x02,0x04,0x08,0x1F],[0x1F,0x02,0x04,0x02,0x01,0x11,0x0E],[0x02,0x06,0x0A,0x12,0x1F,0x02,0x02],[0x1F,0x10,0x1E,0x01,0x01,0x11,0x0E],[0x06,0x08,0x10,0x1E,0x11,0x11,0x0E],[0x1F,0x01,0x02,0x04,0x08,0x08,0x08],[0x0E,0x11,0x11,0x0E,0x11,0x11,0x0E],[0x0E,0x11,0x11,0x0F,0x01,0x02,0x0C],[0,0,0,0,0,0,0],[0,0,0,0,0,0,0],[0x02,0x04,0x08,0x10,0x08,0x04,0x02],[0x00,0x00,0x1F,0x00,0x1F,0x00,0x00],[0x08,0x04,0x02,0x01,0x02,0x04,0x08],[0x0E,0x11,0x01,0x02,0x04,0x00,0x04],[0,0,0,0,0,0,0],[0x0E,0x11,0x11,0x1F,0x11,0x11,0x11],[0x1E,0x11,0x11,0x1E,0x11,0x11,0x1E],[0x0E,0x11,0x10,0x10,0x10,0x11,0x0E],[0x1E,0x11,0x11,0x11,0x11,0x11,0x1E],[0x1F,0x10,0x10,0x1E,0x10,0x10,0x1F],[0x1F,0x10,0x10,0x1E,0x10,0x10,0x10],[0x0E,0x11,0x10,0x17,0x11,0x11,0x0F],[0x11,0x11,0x11,0x1F,0x11,0x11,0x11],[0x0E,0x04,0x04,0x04,0x04,0x04,0x0E],[0x07,0x02,0x02,0x02,0x02,0x12,0x0C],[0x11,0x12,0x14,0x18,0x14,0x12,0x11],[0x10,0x10,0x10,0x10,0x10,0x10,0x1F],[0x11,0x1B,0x15,0x15,0x11,0x11,0x11],[0x11,0x11,0x19,0x15,0x13,0x11,0x11],[0x0E,0x11,0x11,0x11,0x11,0x11,0x0E],[0x1E,0x11,0x11,0x1E,0x10,0x10,0x10],[0x0E,0x11,0x11,0x11,0x15,0x12,0x0D],[0x1E,0x11,0x11,0x1E,0x14,0x12,0x11],[0x0F,0x10,0x10,0x0E,0x01,0x01,0x1E],[0x1F,0x04,0x04,0x04,0x04,0x04,0x04],[0x11,0x11,0x11,0x11,0x11,0x11,0x0E],[0x11,0x11,0x11,0x11,0x11,0x0A,0x04],[0x11,0x11,0x11,0x15,0x15,0x1B,0x11],[0x11,0x11,0x0A,0x04,0x0A,0x11,0x11],[0x11,0x11,0x0A,0x04,0x04,0x04,0x04],[0x1F,0x01,0x02,0x04,0x08,0x10,0x1F]];
+const TXT_ASK=3500, ANSWER_MS=5000, MAXTAPS=9;
+
+const QS=[
+  {a:"LE FEU",b:"BRULE ?",t:"yn",v:1},{a:"2 + 2",b:"= 5 ?",t:"yn",v:0},
+  {a:"L'EAU",b:"GELE ?",t:"yn",v:1},{a:"UN CHAT",b:"ABOIE ?",t:"yn",v:0},
+  {a:"1 + 2",b:"",t:"n",v:3},{a:"5 - 2",b:"",t:"n",v:3},
+  {a:"2 x 3",b:"",t:"n",v:6},{a:"4 - 3",b:"",t:"n",v:1}];
+
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const clamp=(v,a=0,b=255)=>v<a?a:v>b?b:v;
+
+// ── primitives (buffer float RGB, 64x64) ─────────────────────────────────
+function add(buf,x,y,c,a){ x=Math.round(x); y=Math.round(y);
+  if(x<0||y<0||x>=W||y>=W) return; const i=(y*W+x)*3;
+  buf[i]+=c[0]*a; buf[i+1]+=c[1]*a; buf[i+2]+=c[2]*a; }
+function text(buf,s,y,c,a){ s=s.toUpperCase(); let x=Math.round((W-s.length*6+1)/2);
+  for(const ch of s){ const k=ch.charCodeAt(0)-32;
+    if(k>=0&&k<59) for(let r=0;r<7;r++) for(let q=0;q<5;q++) if(FONT[k][r]&(0x10>>q)) add(buf,x+q,y+r,c,a);
+    x+=6; } }
+function perim(h,d){ const s=2*h; d=((d%(4*s))+4*s)%(4*s); const side=(d/s)|0,u=d%s;
+  return [[32-h+u,32-h],[32+h,32-h+u],[32+h-u,32+h],[32-h,32+h-u]][side]; }
+// cadre fin (inset 1) : dessine la fraction f du pourtour, depuis le coin haut-gauche
+function frame(buf,f,c,a){ const n=Math.round(4*62*f);
+  for(let d=0;d<n;d++){ const p=perim(31,d); add(buf,p[0],p[1],c,a); } }
+
+// ── 4 motifs : chacun garde un tampon persistant (fondu = traînées) ───────
+const MOTIFS=[
+ { name:"CARRE", decay:.80,
+   init(p){ p.hs=[10,16,22,28].map((h,i)=>({h,d:rnd(0,8*h),v:(i%2?-1:1)*(.45+i*.05)*2.4})); },
+   step(p){ for(const o of p.hs){ o.d+=o.v; for(let k=0;k<3;k++){ const q=perim(o.h,o.d-k*o.v*.5);
+       add(p.buf,q[0],q[1],k?TE:IV,k?.5:.9);} } } },
+ { name:"PLUIE", decay:.88,
+   init(p){ p.cols=[]; for(let x=1;x<W;x+=3) p.cols.push({x,y:rnd(-64,0),v:rnd(.5,1.4)}); },
+   step(p){ for(const c of p.cols){ c.y+=c.v; if(c.y>W+6){c.y=rnd(-30,-2);c.v=rnd(.5,1.4);}
+       add(p.buf,c.x,c.y,IV,.9); add(p.buf,c.x,c.y-1,TE,.5); } } },
+ { name:"BALAYAGE", decay:.90,
+   init(p){ p.hy=rnd(0,64); p.vx=rnd(0,64); p.hd=1; p.vd=1; },
+   step(p){ p.hy+=.55*p.hd; p.vx+=.8*p.vd; if(p.hy<0||p.hy>63)p.hd*=-1; if(p.vx<0||p.vx>63)p.vd*=-1;
+     for(let i=0;i<W;i++){ add(p.buf,i,p.hy,TE,.22); add(p.buf,p.vx,i,IV,.22); }
+     add(p.buf,p.vx,p.hy,IV,1.2); } },
+ { name:"TRON", decay:.975,
+   init(p){ p.cy=[0,1].map(()=>({x:rnd(8,56)|0,y:rnd(8,56)|0,dx:1,dy:0,c:0})); p.cy[1].c=1; },
+   step(p){ for(const c of p.cy){ for(let s=0;s<1;s++){
+       c.x+=c.dx; c.y+=c.dy;
+       if(c.x<2||c.x>61||c.y<2||c.y>61||((c.x%8==0||c.y%8==0)&&Math.random()<.12)){
+         c.x=clamp(c.x,2,61); c.y=clamp(c.y,2,61);
+         if(c.dx){c.dx=0;c.dy=(c.y<32)?1:-1; if(Math.random()<.5)c.dy*=-1;}
+         else{c.dy=0;c.dx=(c.x<32)?1:-1; if(Math.random()<.5)c.dx*=-1;} }
+       add(p.buf,c.x,c.y,c.c?TE:IV,1); } } } },
+];
+
+// ── une borne ─────────────────────────────────────────────────────────────
+class Panel{
+  constructor(i){ this.i=i; this.m=MOTIFS[i]; this.cv=document.createElement('canvas');
+    this.cv.width=this.cv.height=W*PITCH; this.cx=this.cv.getContext('2d');
+    this.cv.onclick=()=>this.badge();
+    const d=document.createElement('div'); d.className='p'; d.append(this.cv);
+    d.insertAdjacentHTML('beforeend',`<small>${this.m.name}</small>`); row.append(d);
+    this.buf=new Float32Array(W*W*3); this.m.init(this); this.reset(); }
+  reset(){ this.st='idle'; this.amp=.8; this.t0=performance.now(); this.taps=0; this.lastTap=0; this.locked=false; }
+  cheat(){ this.st='ok'; this.t0=performance.now()-3000; this.locked=true; }
+  badge(){ const now=performance.now();
+    if(this.st==='idle'){ this.q=QS[(Math.random()*QS.length)|0]; this.st='ask'; this.t0=now; this.taps=0; this.lastTap=0; }
+    else if(this.st==='ask' && now-this.lastTap>250){ if(this.taps<MAXTAPS)this.taps++; this.lastTap=now; } }
+  step(now){
+    const m=this.m; for(let i=0;i<this.buf.length;i++) this.buf[i]*=m.decay;
+    m.step(this);
+    const tgt={idle:.8,ask:.22,ok:.5,ko:.2}[this.st]; this.amp+=(tgt-this.amp)*.08;
+    if(this.st==='ask'){
+      const since=now-(this.lastTap||this.t0);
+      if(since>=ANSWER_MS){ const q=this.q;
+        this.okv = this.taps>0 && (q.t==='yn' ? (this.taps%2==1?1:0)===q.v : this.taps===q.v);
+        this.st=this.okv?'ok':'ko'; this.t0=now; this.locked=this.okv; }
+    } else if(this.st==='ko' && now-this.t0>2200) this.reset();
+  }
+  draw(now,fin){            // fin = {x:position globale du balayage, k:fondu} ou null
+    const out=new Float32Array(W*W*3), a=this.amp, B=this.buf;
+    for(let i=0;i<out.length;i++) out[i]=B[i]*a;
+    const age=now-this.t0;
+    if(this.st==='idle'||this.st==='ask'&&0){ /* rien de plus : l'ambiance suffit */ }
+    if(this.st==='ask'){
+      const q=this.q, since=now-(this.lastTap||this.t0);
+      text(out,q.a,9,IV,.85); if(q.b) text(out,q.b,19,IV,.85);
+      if(q.t==='yn'){ text(out,"1X OUI",28,IV,.35); text(out,"2X NON",37,IV,.35); }
+      else text(out,"COMBIEN ?",32,IV,.35);
+      const n=this.taps, x0=Math.round(32-(n*5-3)/2);        // points de comptage
+      for(let k=0;k<n;k++){ const hit=k===n-1&&now-this.lastTap<180;
+        for(let dy=0;dy<2;dy++)for(let dx=0;dx<2;dx++) add(out,x0+k*5+dx,47+dy,hit?IV:TE,hit?1:.9); }
+      frame(out,1-since/ANSWER_MS,TE,.55);                   // le cadre se retire = le temps
+    }
+    if(this.st==='ok'){ const e=Math.min(1,age/700), br=.55+.25*Math.sin(now/500);
+      frame(out,Math.min(1,age/500),GO,this.locked&&age>700?br:.9);
+      // coche fine qui se trace
+      const pts=[[24,33],[29,38],[41,25]]; const L=[7.1,15.6]; let d=e*(L[0]+L[1]);
+      for(let s=0;s<2;s++){ const n=Math.min(d,L[s]); d-=n;
+        for(let u=0;u<=n;u+=.5){ const t=u/L[s]; add(out,pts[s][0]+(pts[s+1][0]-pts[s][0])*t,pts[s][1]+(pts[s+1][1]-pts[s][1])*t,GO,1);} if(d<=0)break; } }
+    if(this.st==='ko'){ const q=this.q, f=Math.max(0,1-age/2200);
+      frame(out,f,RO,.5*f);
+      text(out,q.t==='yn'?(q.v?"OUI":"NON"):String(q.v),29,RO,.7*f); }
+    if(fin){                                               // finale : trait vertical + remplissage
+      const gx=fin.x-this.i*W;
+      for(let y=0;y<W;y++)for(let x=0;x<W;x++){ const d=x-gx, g=d<=0?Math.exp(d/14):Math.exp(-d*d/6);
+        const v=g*(d<=0?.45:1)*(1-fin.k); if(v>.01){ const o=(y*W+x)*3; out[o]+=GO[0]*v; out[o+1]+=GO[1]*v; out[o+2]+=GO[2]*v; } } }
+    else if(this.st==='idle'||this.st==='ok'){              // onde commune d'ambiance
+      const wx=((now/18)%(N*W+120))-60-this.i*W;
+      for(let y=0;y<W;y++)for(let x=0;x<W;x++){ const d=(x-wx)/16, g=1+1.4*Math.exp(-d*d);
+        const o=(y*W+x)*3; out[o]*=g; out[o+1]*=g; out[o+2]*=g; } }
+    const cx=this.cx; cx.fillStyle='#000'; cx.fillRect(0,0,W*PITCH,W*PITCH);
+    for(let y=0;y<W;y++)for(let x=0;x<W;x++){ const o=(y*W+x)*3, r=out[o],g=out[o+1],b=out[o+2];
+      if(r+g+b<6) continue; cx.fillStyle=`rgb(${clamp(r)|0},${clamp(g)|0},${clamp(b)|0})`;
+      cx.fillRect(x*PITCH,y*PITCH,PITCH-1,PITCH-1); }
+  }
+}
+const row=document.getElementById('row');
+const P=[...Array(N)].map((_,i)=>new Panel(i));
+addEventListener('keydown',e=>{ const k=+e.key; if(k>=1&&k<=4) P[k-1].badge(); });
+
+// ── boucle (pas fixe 50 Hz) + finale commune ──────────────────────────────
+let acc=0,last=performance.now(),finT=0;
+function loop(now){
+  acc+=now-last; last=now; if(acc>200)acc=200;
+  while(acc>=1000/FPS){ acc-=1000/FPS; P.forEach(p=>p.step(now)); }
+  if(!finT && P.every(p=>p.st==='ok'&&p.locked && now-p.t0>900)) finT=now;
+  let fin=null;
+  if(finT){ const e=now-finT, sw=1700, fd=1400;
+    fin={x:Math.min(e/sw,1)*(N*W+40)-10,k:e<sw?0:Math.min(1,(e-sw)/fd)};
+    if(e>sw+fd){ finT=0; P.forEach(p=>p.reset()); fin=null; } }
+  P.forEach(p=>p.draw(now,fin));
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>

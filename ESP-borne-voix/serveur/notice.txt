@@ -1,0 +1,16 @@
+
+=== BORNE VOIX - notice rapide (version complete : README.md du projet) ===
+
+ Dossier  : ~/borne-voix          Service : borne-voix (demarre seul, redemarre seul)
+ Journal  : tail -f ~/borne-voix/serveur.log        (grep -a : il contient du binaire)
+ Relancer : sudo systemctl restart borne-voix       Etat : systemctl is-active borne-voix
+
+ Voir si l'IA repond (compter 20 a 80 s) :
+   grep -a -E 'PARLER|STT|IA|jeu modifi|code refus|abandon|plante|annul' ~/borne-voix/serveur.log | tail -30
+   "IA (xx s) : N lignes de code" = elle a repondu | "IA ERREUR" = cle/quota/reseau
+ Matrice ecran bloque sur l'accueil "USB" : lsusb ; ls /dev/ttyACM*  -> cable de DONNEES,
+   port du milieu du Pi Zero (pas PWR IN), port CH343 de la carte. Le serveur se reconnecte seul.
+ Ca rame : lignes PERF / PI / STAT du journal (le Pi n'a qu'1 coeur).
+ Jeux nommes (voix) : "sauvegarde snake" | "charge snake" | "liste des jeux"  -> ~/borne-voix/jeux/
+ Un seul jeu : jeu.py ; anciennes versions : versions/jeu-NNN.py ; dire "annule" = retour arriere.
+

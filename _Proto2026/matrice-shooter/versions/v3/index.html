@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Matrice Shooter — v3</title>
+<style>
+  :root{--bg:#0a0a0f;--panel:#12121c;--accent:#39d353;--text:#e6e6f0;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:0;text-transform:uppercase;font-weight:600;}
+  #hud{display:flex;gap:18px;font-variant-numeric:tabular-nums;font-size:14px;flex-wrap:wrap;justify-content:center;}
+  #hud b{color:var(--accent);}
+  #force{font-size:15px;}
+  #force b{color:#4db8ff;font-size:18px;}
+  #tier{height:16px;font-size:12px;letter-spacing:1px;color:#8a8aa0;min-height:16px;}
+  #stage{position:relative;border-radius:14px;background:var(--panel);
+    padding:10px;box-shadow:0 10px 40px rgba(0,0,0,.6),inset 0 0 0 1px #222;}
+  canvas{display:block;border-radius:6px;background:#050508;image-rendering:pixelated;}
+  #overlay{position:absolute;inset:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;background:rgba(5,5,8,.85);
+    border-radius:6px;text-align:center;padding:20px;}
+  #overlay.hidden{display:none;}
+  #overlay p{margin:0;max-width:280px;line-height:1.55;color:#b7b7c9;font-size:13px;}
+  .big{font-size:22px;color:var(--text);letter-spacing:1px;}
+  button{background:var(--accent);color:#04120a;border:0;padding:11px 26px;
+    border-radius:99px;font-size:15px;font-weight:700;cursor:pointer;letter-spacing:.5px;}
+  button:active{transform:scale(.96);}
+  #hint{font-size:12px;color:#55556a;}
+  .legend{display:flex;gap:12px;font-size:12px;color:#8a8aa0;flex-wrap:wrap;justify-content:center;}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:2px;vertical-align:middle;margin-right:5px;}
+</style>
+</head>
+<body>
+  <h1>Matrice&nbsp;Shooter</h1>
+  <div id="hud">
+    <span id="force">Effectif <b id="fval">5</b></span>
+    <span>Score <b id="score">0</b></span>
+    <span>Best <b id="best">0</b></span>
+  </div>
+  <div id="tier"></div>
+
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <div class="big">MATRICE SHOOTER</div>
+      <p>Ton avatar porte un <b style="color:#4db8ff">effectif</b>. Attrape les <b style="color:#39d353">bonus</b> (+, ×) pour <b>grossir</b> et gagner des compétences. Les <b style="color:#ff4d5e">ennemis</b> et leurs tirs te font <b>rétrécir</b>.<br>À <b>0</b>, c'est fini.</p>
+      <div class="legend">
+        <span><span class="dot" style="background:#39d353"></span>Bonus (+/×)</span>
+        <span><span class="dot" style="background:#ff4d5e"></span>Ennemi (−)</span>
+        <span><span class="dot" style="background:#c56bff"></span>Tir ennemi</span>
+      </div>
+      <button id="startBtn">Jouer</button>
+    </div>
+  </div>
+  <div id="hint">⬅ ➡ / A D pour bouger &nbsp;·&nbsp; ou glisse le doigt / la souris</div>
+
+<script>
+/* ============================================================
+   MATRICE SHOOTER — ébauche v3
+   Avatar "effectif" : un nombre qui GROSSIT (bonus) ou RÉTRÉCIT
+   (dégâts). L'apparence (pyramide de LEDs) et les compétences
+   évoluent avec ce nombre. Logique en grille -> portage ESP32.
+   ============================================================ */
+
+const COLS=12, ROWS=22, LED=20, GAP=4, CELL=LED+GAP;
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+canvas.width=COLS*CELL+GAP; canvas.height=ROWS*CELL+GAP;
+
+const C={off:'#101018',bullet:'#fff2a8',enemy:'#ff4d5e',bonus:'#39d353',
+         ebullet:'#c56bff',laser:'#7fffd4',text:'#ffffff'};
+
+// Paliers de compétence selon l'effectif.
+// min = seuil, color = couleur avatar, fireRate = cadence (frames),
+// shots = motif de tir, name = libellé.
+const TIERS=[
+  {min:0,  color:'#5a6b8a', fireRate:26, shots:'single', name:'Recrue'},
+  {min:5,  color:'#4db8ff', fireRate:18, shots:'double', name:'Escouade — double tir'},
+  {min:15, color:'#4dd2ff', fireRate:14, shots:'spread', name:'Peloton — tir large'},
+  {min:30, color:'#7fffd4', fireRate:10, shots:'laser',  name:'Bataillon — LASER'},
+];
+function tierOf(n){ let t=TIERS[0]; for(const x of TIERS) if(n>=x.min) t=x; return t; }
+
+let state, running=false;
+let best=0;
+try{ best=+(localStorage.getItem('ms_best')||0); }catch(e){}
+document.getElementById('best').textContent=best;
+
+function newGame(){
+  state={
+    force:5, score:0,
+    cannonX:Math.floor(COLS/2),
+    fireCd:0,
+    bullets:[], targets:[], ebullets:[], pops:[],
+    spawnCd:35, spawnEvery:52, spawnCount:0,
+    fall:44, fallCd:44,
+    ebFall:6, ebFallCd:6,
+    tick:0,
+  };
+  updateHUD();
+}
+
+// ---- Entrées ----
+function move(d){ if(running) state.cannonX=Math.max(0,Math.min(COLS-1,state.cannonX+d)); }
+addEventListener('keydown',e=>{
+  if(e.key==='ArrowLeft'||e.key==='a'||e.key==='A') move(-1);
+  if(e.key==='ArrowRight'||e.key==='d'||e.key==='D') move(1);
+});
+function pointerCol(cx){const r=canvas.getBoundingClientRect();
+  const x=(cx-r.left)*(canvas.width/r.width);
+  return Math.max(0,Math.min(COLS-1,Math.floor((x-GAP)/CELL)));}
+let dragging=false;
+canvas.addEventListener('pointerdown',e=>{dragging=true;if(running)state.cannonX=pointerCol(e.clientX);});
+canvas.addEventListener('pointermove',e=>{if(dragging&&running)state.cannonX=pointerCol(e.clientX);});
+addEventListener('pointerup',()=>dragging=false);
+
+// ---- Spawns ----
+function addEnemy(x){
+  const val=1+Math.floor(Math.random()*Math.max(2,Math.floor(state.force/6)+2));
+  state.targets.push({x,y:0,type:'enemy',hp:val,val});
+}
+function addBonus(x){
+  // opérations pondérées : surtout des +, parfois ×
+  const r=Math.random();
+  let op,amt;
+  if(r<0.6){op='+';amt=2+Math.floor(Math.random()*3);}        // +2..+4
+  else if(r<0.9){op='+';amt=5+Math.floor(Math.random()*4);}   // +5..+8
+  else {op='x';amt=2;}                                          // ×2
+  state.targets.push({x,y:0,type:'bonus',hp:1,op,amt});
+}
+function spawn(){
+  state.spawnCount++;
+  if(state.spawnCount%6===0){ // vague d'ennemis
+    const s=Math.floor(Math.random()*(COLS-3));
+    for(let i=0;i<3;i++) addEnemy(s+i);
+    return;
+  }
+  const x=Math.floor(Math.random()*COLS);
+  if(Math.random()<0.30) addBonus(x); else addEnemy(x);
+}
+
+// ---- Tir (dépend du palier) ----
+function apexRow(){ return ROWS-1-avatarRows()+1; } // rangée du sommet de l'avatar
+function fire(){
+  const s=state, x=s.cannonX, tier=tierOf(s.force);
+  const y=apexRow()-1;
+  const push=(cx,pierce)=>{ if(cx>=0&&cx<COLS&&y>=0) s.bullets.push({x:cx,y,pierce:!!pierce}); };
+  switch(tier.shots){
+    case 'single': push(x); break;
+    case 'double': push(x); push(x); break;          // deux salves (cadence via fireRate)
+    case 'spread': push(x-1); push(x); push(x+1); break;
+    case 'laser':  push(x-1,1); push(x,1); push(x+1,1); s.flashLaser=3; break;
+  }
+}
+
+// ---- Effets sur l'effectif ----
+function gain(n){ state.force+=n; state.score+=n*2; }
+function damage(n){
+  state.force-=n;
+  if(state.force<=0){ state.force=0; updateHUD(); gameOver(); }
+}
+function popText(x,y,txt,color){ state.pops.push({x,y,txt,color,life:40}); }
+
+// ---- Boucle ----
+function step(){
+  const s=state; s.tick++;
+  const tier=tierOf(s.force);
+
+  if(--s.fireCd<=0){ fire(); s.fireCd=tier.fireRate; }
+  for(const b of s.bullets) b.y--;
+  s.bullets=s.bullets.filter(b=>b.y>=0);
+
+  if(--s.spawnCd<=0){ spawn(); s.spawnCd=s.spawnEvery; }
+
+  // descente + riposte
+  if(--s.fallCd<=0){
+    s.fallCd=s.fall;
+    const base=avatarRows(); // l'avatar occupe les 'base' rangées du bas
+    for(const t of s.targets){
+      t.y++;
+      if(t.type==='enemy' && Math.random()<0.12) s.ebullets.push({x:t.x,y:t.y+1});
+      if(t.y>=ROWS-base){ // atteint l'avatar
+        if(t.type==='enemy'){ damage(t.val); popText(t.x,t.y,'-'+t.val,C.enemy); }
+        else { applyBonus(t); }
+        t.dead=true;
+      }
+    }
+    s.targets=s.targets.filter(t=>!t.dead);
+  }
+
+  // tirs ennemis
+  if(--s.ebFallCd<=0){
+    s.ebFallCd=s.ebFall;
+    const base=avatarRows();
+    for(const e of s.ebullets){
+      e.y++;
+      if(e.y>=ROWS-base){ if(e.x===s.cannonX){ damage(1); popText(e.x,ROWS-base,'-1',C.ebullet); } e.dead=true; }
+    }
+    s.ebullets=s.ebullets.filter(e=>!e.dead);
+  }
+
+  // collisions balle joueur / cible
+  for(const b of s.bullets){
+    for(const t of s.targets){
+      if(t.dead||t.x!==b.x||t.y!==b.y) continue;
+      if(!b.pierce) b.dead=true;
+      if(t.type==='bonus'){ applyBonus(t); t.dead=true; }
+      else { t.hp--; s.score+=1; if(t.hp<=0){ t.dead=true; s.score+=3; popText(t.x,t.y,'✓','#fff'); } }
+      if(!b.pierce) break;
+    }
+  }
+  s.bullets=s.bullets.filter(b=>!b.dead);
+  s.targets=s.targets.filter(t=>!t.dead);
+
+  // difficulté douce liée au score
+  const d=Math.floor(s.score/120);
+  s.fall=Math.max(16,44-d*2);
+  s.spawnEvery=Math.max(24,52-d*2);
+  s.ebFall=Math.max(3,6-Math.floor(d/2));
+
+  for(const p of s.pops) p.life--;
+  s.pops=s.pops.filter(p=>p.life>0);
+  if(s.flashLaser>0) s.flashLaser--;
+  updateHUD();
+}
+function applyBonus(t){
+  if(t.op==='+'){ gain(t.amt); popText(t.x,t.y,'+'+t.amt,C.bonus); }
+  else { const add=state.force*(t.amt-1); gain(add); popText(t.x,t.y,'×'+t.amt,C.bonus); }
+}
+
+// ---- Avatar : taille visuelle selon l'effectif ----
+function avatarRows(){ // hauteur de la pyramide (1..4)
+  const f=state.force;
+  if(f>=30) return 4; if(f>=15) return 3; if(f>=5) return 2; return 1;
+}
+
+// ---- Rendu ----
+function drawLed(x,y,color,glow=false,scale=1){
+  const px=GAP+x*CELL,py=GAP+y*CELL,size=LED*scale,off=(LED-size)/2;
+  ctx.shadowBlur=glow?12:0; ctx.shadowColor=color;
+  ctx.fillStyle=color; roundRect(px+off,py+off,size,size,4); ctx.fill(); ctx.shadowBlur=0;
+}
+function roundRect(x,y,w,h,r){ctx.beginPath();ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);ctx.arcTo(x,y,x+w,y,r);ctx.closePath();}
+function label(x,y,txt,color,size=0.7){
+  ctx.fillStyle=color; ctx.font=`bold ${LED*size}px monospace`;
+  ctx.textAlign='center'; ctx.textBaseline='middle';
+  ctx.fillText(txt, GAP+x*CELL+LED/2, GAP+y*CELL+LED/2+1);
+}
+function drawAvatar(){
+  const s=state, tier=tierOf(s.force), rows=avatarRows(), cx=s.cannonX;
+  // pyramide : base large en bas, sommet étroit
+  for(let r=0;r<rows;r++){
+    const y=ROWS-1-r;
+    const half=rows-1-r;           // largeur décroît vers le haut
+    for(let dx=-half;dx<=half;dx++){
+      const x=cx+dx;
+      if(x>=0&&x<COLS) drawLed(x,y,tier.color,true);
+    }
+  }
+  // nombre affiché sur le sommet
+  label(cx, ROWS-rows, s.force, '#04120a', Math.min(0.8,0.5+rows*0.1));
+}
+function draw(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++) drawLed(x,y,C.off);
+  const s=state;
+  if(s.flashLaser>0) for(let y=0;y<ROWS-avatarRows();y++){
+    for(const dx of [-1,0,1]){const x=s.cannonX+dx; if(x>=0&&x<COLS) drawLed(x,y,C.laser,true,0.3);}
+  }
+  for(const t of s.targets){
+    drawLed(t.x,t.y,t.type==='enemy'?C.enemy:C.bonus,true);
+    if(t.type==='enemy') label(t.x,t.y,t.val,C.text);
+    else label(t.x,t.y, t.op==='x'?'×'+t.amt:'+'+t.amt, '#04120a', 0.5);
+  }
+  for(const e of s.ebullets) drawLed(e.x,e.y,C.ebullet,true,0.6);
+  for(const b of s.bullets) drawLed(b.x,b.y,b.pierce?C.laser:C.bullet,true,0.5);
+  drawAvatar();
+  // popups flottants
+  for(const p of s.pops){
+    ctx.globalAlpha=Math.min(1,p.life/25);
+    label(p.x, p.y-(40-p.life)/14, p.txt, p.color, 0.55);
+    ctx.globalAlpha=1;
+  }
+}
+
+// ---- Loop / HUD ----
+function loop(){ if(!running) return; step(); draw(); requestAnimationFrame(loop); }
+const overlay=document.getElementById('overlay');
+function updateHUD(){
+  document.getElementById('fval').textContent=state.force;
+  document.getElementById('score').textContent=state.score;
+  document.getElementById('tier').textContent=tierOf(state.force).name;
+}
+function start(){ newGame(); running=true; overlay.classList.add('hidden'); loop(); }
+function gameOver(){
+  running=false;
+  if(state.score>best){ best=state.score; try{ localStorage.setItem('ms_best',best); }catch(e){} }
+  document.getElementById('best').textContent=best;
+  overlay.innerHTML=`<div class="big">EFFECTIF ÉPUISÉ</div>
+    <p>Score : <b style="color:var(--accent)">${state.score}</b><br>Meilleur : <b style="color:#ffcf4d">${best}</b></p>
+    <button id="startBtn">Rejouer</button>`;
+  overlay.classList.remove('hidden');
+  document.getElementById('startBtn').onclick=start;
+}
+document.getElementById('startBtn').onclick=start;
+newGame(); draw();
+</script>
+</body>
+</html>

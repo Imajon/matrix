@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Matrice Duel — Serpent frontal</title>
+<style>
+  :root{--bg:#0a0a0f;--panel:#12121c;--accent:#39d353;--text:#e6e6f0;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:0;text-transform:uppercase;font-weight:600;}
+  #hud{display:flex;gap:30px;font-variant-numeric:tabular-nums;font-size:13px;align-items:center;}
+  #hud .lab{color:#8a8aa0;} #hud .p1 b{color:#39d353;} #hud .p2 b{color:#38d0ff;}
+  #hud b{font-size:19px;font-weight:800;}
+  #stage{position:relative;border-radius:14px;background:var(--panel);
+    padding:10px;box-shadow:0 10px 40px rgba(0,0,0,.6),inset 0 0 0 1px #222;max-width:96vw;}
+  canvas{display:block;border-radius:6px;background:#050508;image-rendering:pixelated;width:100%;height:auto;}
+  #overlay{position:absolute;inset:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;background:rgba(5,5,8,.9);
+    border-radius:6px;text-align:center;padding:20px;}
+  #overlay.hidden{display:none;}
+  #overlay p{margin:0;max-width:560px;line-height:1.6;color:#b7b7c9;font-size:13px;}
+  .big{font-size:24px;color:var(--text);letter-spacing:1px;}
+  button{background:var(--accent);color:#04120a;border:0;padding:11px 26px;
+    border-radius:99px;font-size:15px;font-weight:700;cursor:pointer;letter-spacing:.5px;}
+  button:active{transform:scale(.96);}
+  kbd{background:#1c1c28;border:1px solid #333;border-radius:5px;padding:1px 7px;font-size:12px;color:#cfcfe0;}
+  #hint{font-size:12px;color:#55556a;} .k1{color:#39d353;font-weight:700;} .k2{color:#38d0ff;font-weight:700;}
+  a.back{position:fixed;top:12px;left:14px;color:#55556a;font-size:12px;text-decoration:none;}
+</style>
+</head>
+<body>
+  <a class="back" href="index.html">← protos</a>
+  <h1>Matrice&nbsp;Duel — Serpent frontal</h1>
+  <div id="hud">
+    <span class="p1"><span class="lab">J1</span> <b id="h1">0</b></span>
+    <span style="color:#6b6b85;letter-spacing:2px">VS</span>
+    <span class="p2"><b id="h2">0</b> <span class="lab">J2</span></span>
+  </div>
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <div class="big">SERPENT FRONTAL</div>
+      <p>Deux traînées lumineuses partent de chaque bout et <b>avancent toutes seules</b>.
+      Ton bouton fait <b>basculer ta direction verticale</b> (haut ↔ bas). Les traînées
+      restent. Force l'autre à <b>percuter ta ligne</b> — ou un mur. Dernier en vie
+      remporte la manche. <b>Premier à 5 manches</b>.<br><br>
+      <span class="k1">J1</span> : <kbd>F</kbd>/<kbd>Espace</kbd> basculer &nbsp;·&nbsp;
+      <span class="k2">J2</span> : <kbd>J</kbd>/<kbd>Entrée</kbd> basculer</p>
+      <button id="startBtn">Commencer</button>
+      <div id="hint">Échap pour rejouer</div>
+    </div>
+  </div>
+<script>
+/* MATRICE DUEL — SERPENT FRONTAL (192×64, 1 bouton/joueur)
+   Type "tron" : tête avance seule (rebond horizontal), bouton bascule
+   la composante verticale. Grille d'occupation FW×FH pour collisions.
+   Logique pixels/grille -> ESP32/FastLED direct. */
+const PANEL=64,PANELS=3,FW=PANEL*PANELS,FH=PANEL,S=5;
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+canvas.width=FW*S;canvas.height=FH*S;
+const CFG={ step:6, winRounds:5, startMargin:8 };  // step frames entre déplacements grille
+function hsv(h,s,v){h=(h%256+256)%256;s/=255;v/=255;const c=v*s,hp=h/256*6,x=c*(1-Math.abs(hp%2-1)),m=v-c;
+  let r,g,b;if(hp<1)[r,g,b]=[c,x,0];else if(hp<2)[r,g,b]=[x,c,0];else if(hp<3)[r,g,b]=[0,c,x];
+  else if(hp<4)[r,g,b]=[0,x,c];else if(hp<5)[r,g,b]=[x,0,c];else[r,g,b]=[c,0,x];
+  const to=n=>('0'+Math.round((n+m)*255).toString(16)).slice(-2);return'#'+to(r)+to(g)+to(b);}
+const COL={bg:'#050508',sep:'#0c0c14',c1:'#39d353',c2:'#38d0ff',head:'#ffffff',crash:'#ff4d5e',
+  t1:'#1c7a34',t2:'#1f7aa0'};
+let running=false,raf=null,state=null;
+function newRound(s1,s2){ const grid=new Int8Array(FW*FH);
+  return { grid,
+    p1:{x:CFG.startMargin,y:FH/2|0, vx:1, vy:1, alive:true, id:1, trail:[]},
+    p2:{x:FW-1-CFG.startMargin,y:FH/2|0, vx:-1, vy:-1, alive:true, id:2, trail:[]},
+    s1,s2, moveT:0, t:0, over:false, roundOver:false, sparks:[], crashPt:null };
+}
+function newState(){return newRound(0,0);}
+function occ(st,x,y){ if(x<0||y<0||x>=FW||y>=FH)return true; return st.grid[y*FW+x]!==0; }
+function mark(st,x,y,id){ st.grid[y*FW+x]=id; }
+
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(k==='escape'){endGame(0,true);return;}
+  if(k===' '||k==='enter')e.preventDefault();
+  if(!running){if(k===' '||k==='enter'||k==='f'||k==='j')start();return;}
+  if(e.repeat)return;
+  if(k==='f'||k===' ')state.p1.vy=-state.p1.vy;
+  if(k==='j'||k==='enter')state.p2.vy=-state.p2.vy;
+});
+function stepSnake(st,p){ if(!p.alive)return;
+  // avance : d'abord marque la case courante comme traînée
+  mark(st,p.x,p.y,p.id); p.trail.push([p.x,p.y]);
+  let nx=p.x+p.vx, ny=p.y+p.vy;
+  // rebond horizontal sur murs latéraux
+  if(nx<0||nx>=FW){ p.vx=-p.vx; nx=p.x+p.vx; }
+  // rebond vertical sur haut/bas
+  if(ny<0||ny>=FH){ p.vy=-p.vy; ny=p.y+p.vy; }
+  // collision traînée
+  if(occ(st,nx,ny)){ p.alive=false; st.crashPt={x:nx,y:ny}; for(let i=0;i<18;i++)st.sparks.push({x:nx,y:ny,vx:(Math.random()-.5)*3,vy:(Math.random()-.5)*3,life:18}); return; }
+  p.x=nx; p.y=ny;
+}
+function update(){ const st=state; st.t++;
+  if(st.roundOver){ if(--st.moveT<=0) commitRound(st); }
+  else if(++st.moveT>=CFG.step){ st.moveT=0;
+    // têtes peuvent se percuter mutuellement le même tick : test croisé
+    const a=st.p1,b=st.p2;
+    stepSnake(st,a); stepSnake(st,b);
+    if(a.alive&&b.alive&&a.x===b.x&&a.y===b.y){ a.alive=b.alive=false; st.crashPt={x:a.x,y:a.y}; }
+    if(!a.alive||!b.alive){ st.roundOver=true; st.moveT=40;
+      let w=0; if(a.alive&&!b.alive)w=1; else if(b.alive&&!a.alive)w=2; st.pendW=w; }
+  }
+  for(const k of st.sparks){k.x+=k.vx;k.y+=k.vy;k.life--;}
+  st.sparks=st.sparks.filter(k=>k.life>0);
+}
+function commitRound(st){ let s1=st.s1,s2=st.s2;
+  if(st.pendW===1)s1++; else if(st.pendW===2)s2++;   // 0 = nulle (double crash)
+  if(s1>=CFG.winRounds){endGame(1);return;} if(s2>=CFG.winRounds){endGame(2);return;}
+  state=newRound(s1,s2);
+}
+function px(x,y,col,a=1){ctx.globalAlpha=a;ctx.fillStyle=col;ctx.fillRect(Math.round(x)*S,Math.round(y)*S,S-1,S-1);}
+function draw(){ const st=state; ctx.globalAlpha=1;ctx.fillStyle=COL.bg;ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle=COL.sep;for(let i=1;i<PANELS;i++)ctx.fillRect(i*PANEL*S-1,0,2,canvas.height);
+  // traînées depuis la grille
+  for(let y=0;y<FH;y++)for(let x=0;x<FW;x++){ const v=st.grid[y*FW+x]; if(v)px(x,y,v===1?COL.t1:COL.t2,0.9); }
+  // têtes
+  for(const p of[st.p1,st.p2]){ if(!p.alive)continue; const c=p.id===1?COL.c1:COL.c2;
+    px(p.x,p.y,COL.head,1); px(p.x-p.vx,p.y-p.vy,c,0.8);
+    // petit indicateur de direction verticale
+    px(p.x,p.y+p.vy,c,0.5); }
+  if(st.crashPt){ px(st.crashPt.x,st.crashPt.y,COL.crash,0.6+0.4*Math.sin(st.t*0.6)); }
+  for(const k of st.sparks) px(k.x,k.y,COL.crash,Math.max(0,k.life/18));
+}
+function loop(){if(!running)return;update();draw();syncHud();raf=requestAnimationFrame(loop);}
+function start(){state=newState();running=true;document.getElementById('overlay').classList.add('hidden');cancelAnimationFrame(raf);loop();}
+function endGame(w,manual=false){ if(state&&state.over&&!manual)return; if(state)state.over=true;
+  running=false;cancelAnimationFrame(raf);
+  const ov=document.getElementById('overlay'),t=ov.querySelector('.big'),p=ov.querySelector('p');
+  if(!manual){ t.textContent=w===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE'; t.style.color=w===1?'#39d353':'#38d0ff';
+    p.innerHTML='5 manches remportées. <b>Rejouer ?</b>'; document.getElementById('startBtn').textContent='Rejouer';
+  }else{ t.textContent='SERPENT FRONTAL'; t.style.color=''; document.getElementById('startBtn').textContent='Commencer'; }
+  ov.classList.remove('hidden');
+}
+function syncHud(){document.getElementById('h1').textContent=state?state.s1:0;document.getElementById('h2').textContent=state?state.s2:0;}
+document.getElementById('startBtn').addEventListener('click',start);
+state=newState();
+(function idle(){if(running)return;state.t++;draw();requestAnimationFrame(idle);})();
+</script>
+</body>
+</html>

@@ -1,0 +1,595 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Matrice Duel — Hub</title>
+<style>
+  :root{--bg:#0a0a0f;--panel:#12121c;--accent:#39d353;--text:#e6e6f0;--c1:#39d353;--c2:#38d0ff;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;overflow-x:hidden;
+    display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 10px 40px;}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:2px 0 0;text-transform:uppercase;font-weight:600;}
+  #gameName{font-size:12px;letter-spacing:2px;color:#8a8aa0;min-height:16px;}
+  #gameName b{color:var(--text);}
+  #hud{display:flex;gap:26px;font-variant-numeric:tabular-nums;font-size:13px;align-items:center;min-height:22px;}
+  #hud .lab{color:#8a8aa0;} #hud .p1 b{color:var(--c1);} #hud .p2 b{color:var(--c2);}
+  #hud b{font-size:18px;font-weight:800;}
+  #stage{position:relative;border-radius:14px;background:var(--panel);
+    padding:10px;box-shadow:0 10px 40px rgba(0,0,0,.6),inset 0 0 0 1px #222;max-width:98vw;}
+  canvas{display:block;border-radius:6px;background:#050508;image-rendering:pixelated;width:100%;height:auto;}
+  /* overlays */
+  .overlay{position:absolute;inset:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;background:rgba(5,5,8,.92);
+    border-radius:6px;text-align:center;padding:22px;}
+  .overlay.hidden{display:none;}
+  .overlay p{margin:0;max-width:620px;line-height:1.6;color:#b7b7c9;font-size:13px;}
+  .big{font-size:24px;color:var(--text);letter-spacing:1px;}
+  button{background:var(--accent);color:#04120a;border:0;padding:10px 24px;
+    border-radius:99px;font-size:15px;font-weight:700;cursor:pointer;letter-spacing:.5px;}
+  button:active{transform:scale(.96);}
+  .ghost{background:#1c1c28;color:#cfcfe0;border:1px solid #333;}
+  kbd{background:#1c1c28;border:1px solid #333;border-radius:5px;padding:1px 7px;font-size:12px;color:#cfcfe0;}
+  .k1{color:var(--c1);font-weight:700;} .k2{color:var(--c2);font-weight:700;}
+  /* menu grid */
+  #menu{gap:16px;}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;max-width:640px;width:100%;}
+  .card{background:#12121c;border:1px solid #262636;border-radius:12px;padding:14px;cursor:pointer;
+    transition:.12s;text-align:left;}
+  .card:hover,.card.sel{border-color:#39d35388;transform:translateY(-2px);background:#16161f;}
+  .card .n{font-size:10px;color:#55556a;letter-spacing:2px;}
+  .card .t{font-size:16px;font-weight:800;margin:3px 0 5px;}
+  .card .d{font-size:11.5px;color:#9a9ab0;line-height:1.45;}
+  .card .tag{display:inline-block;margin-top:8px;font-size:10px;color:#6b6b85;border:1px solid #2a2a3a;border-radius:99px;padding:1px 8px;}
+  /* pad legend */
+  #pad{display:flex;flex-direction:column;align-items:center;gap:8px;margin-top:8px;color:#7a7a90;font-size:12px;}
+  .padrow{display:flex;gap:26px;flex-wrap:wrap;justify-content:center;}
+  .padrow .grp{display:flex;gap:6px;align-items:center;}
+  #foot{font-size:11px;color:#44445a;margin-top:2px;text-align:center;line-height:1.6;}
+  .btnbar{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;}
+</style>
+</head>
+<body>
+  <h1>Matrice&nbsp;Duel — Hub</h1>
+  <div id="gameName"></div>
+  <div id="hud"></div>
+
+  <div id="stage">
+    <canvas id="game"></canvas>
+
+    <!-- MENU -->
+    <div id="menu" class="overlay">
+      <div class="big">MATRICE&nbsp;DUEL</div>
+      <p>192×64 · face à face · <b>manette / clavier</b>. Choisis un jeu&nbsp;:</p>
+      <div class="grid" id="cards"></div>
+      <div id="pad">
+        <div class="padrow">
+          <span class="grp"><span class="k1">Joueur 1</span> — <kbd>F</kbd> principal · <kbd>V</kbd> bas · <kbd>Espace</kbd></span>
+          <span class="grp"><span class="k2">Joueur 2</span> — <kbd>J</kbd> principal · <kbd>N</kbd> bas · <kbd>Entrée</kbd></span>
+        </div>
+        <div style="color:#55556a">La <b>manette</b> = 4 boutons&nbsp;: 2 à gauche (J1), 2 à droite (J2). <kbd>Échap</kbd> revient au menu · <kbd>R</kbd> recommence.</div>
+      </div>
+    </div>
+
+    <!-- INTRO d'un jeu -->
+    <div id="intro" class="overlay hidden">
+      <div class="big" id="introTitle"></div>
+      <p id="introDesc"></p>
+      <div class="btnbar">
+        <button id="playBtn">Commencer</button>
+        <button class="ghost" id="backBtn">← Menu</button>
+      </div>
+    </div>
+
+    <!-- FIN de partie -->
+    <div id="over" class="overlay hidden">
+      <div class="big" id="overTitle"></div>
+      <p id="overDesc"></p>
+      <div class="btnbar">
+        <button id="againBtn">Rejouer</button>
+        <button class="ghost" id="menuBtn">← Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="foot">
+    Prototype web des jeux de la <b>matrice duel</b> (192×64). Le nouveau <b class="k1">Lumière</b>
+    teste le principe de reflets à 2 boutons. Logique en pixels/grille → portage ESP32/HUB75 direct.
+  </div>
+
+<script>
+/* ============================================================================
+   MATRICE DUEL — HUB (prototype web)
+   Un seul moteur 192×64 (échelle S), plusieurs jeux + le nouveau "Lumière".
+   Entrées : 4 boutons de manette mappés au clavier.
+      J1  = bouton principal F (/Espace)  · bouton bas V
+      J2  = bouton principal J (/Entrée)  · bouton bas N
+   Les jeux à un bouton/joueur utilisent F (J1) et J (J2).
+   ==========================================================================*/
+const FW=192, FH=64, S=5;
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+canvas.width=FW*S; canvas.height=FH*S;
+
+/* ---- couleurs & helpers pixel ---- */
+const HUE1=96, HUE2=150;
+const COL={ bg:'#050508', sep:'#0c0c14', c1:'#39d353', c2:'#38d0ff',
+  shot:'#fff2a8', erode:'#ff4d5e', core:'#ffffff', beam:'#ffd36b' };
+function hsv(h,s,v){ h=(h%256+256)%256; s/=255; v/=255; const c=v*s, hp=h/256*6, x=c*(1-Math.abs(hp%2-1)), m=v-c;
+  let r,g,b; if(hp<1)[r,g,b]=[c,x,0]; else if(hp<2)[r,g,b]=[x,c,0]; else if(hp<3)[r,g,b]=[0,c,x];
+  else if(hp<4)[r,g,b]=[0,x,c]; else if(hp<5)[r,g,b]=[x,0,c]; else [r,g,b]=[c,0,x];
+  const to=n=>('0'+Math.round((n+m)*255).toString(16)).slice(-2); return '#'+to(r)+to(g)+to(b); }
+function px(x,y,col,a=1){ if(x<0||y<0||x>=FW||y>=FH) return; ctx.globalAlpha=a; ctx.fillStyle=col;
+  ctx.fillRect(Math.round(x)*S, Math.round(y)*S, S-1, S-1); }
+function clearBG(c){ ctx.globalAlpha=1; ctx.fillStyle=c||COL.bg; ctx.fillRect(0,0,canvas.width,canvas.height); }
+function drawSeps(){ ctx.globalAlpha=1; ctx.fillStyle=COL.sep;
+  for(let i=1;i<3;i++) ctx.fillRect(i*64*S-1,0,2,canvas.height); }
+// ligne de pixels (Bresenham) pour tracer un rayon
+function linepx(x0,y0,x1,y1,col,a){ x0|=0;y0|=0;x1|=0;y1|=0;
+  let dx=Math.abs(x1-x0), dy=-Math.abs(y1-y0), sx=x0<x1?1:-1, sy=y0<y1?1:-1, e=dx+dy;
+  while(true){ px(x0,y0,col,a); if(x0===x1&&y0===y1) break; const e2=2*e;
+    if(e2>=dy){ e+=dy; x0+=sx; } if(e2<=dx){ e+=dx; y0+=sy; } } }
+
+/* ============================================================================
+   ENTRÉES — 4 boutons manette -> clavier
+   btn: 'GH'(J1 haut/F/Espace) 'GB'(J1 bas/V) 'DH'(J2 haut/J/Entrée) 'DB'(J2 bas/N)
+   ==========================================================================*/
+const held={GH:false,GB:false,DH:false,DB:false};
+const KEYMAP={ 'f':'GH',' ':'GH','v':'GB', 'j':'DH','enter':'DH','n':'DB' };
+let scene='menu';                     // 'menu' | 'intro' | 'play' | 'over'
+let cur=null;                          // jeu courant
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k===' '||k==='enter') e.preventDefault();
+  if(k==='escape'){ toMenu(); return; }
+  if(k==='r'){ if(scene==='play'&&cur){ cur.init(); } return; }
+  const btn=KEYMAP[k]; if(!btn) return;
+  if(!held[btn]){ held[btn]=true; if(scene==='play'&&cur&&cur.press) cur.press(btn); }
+});
+addEventListener('keyup',e=>{ const btn=KEYMAP[e.key.toLowerCase()]; if(btn) held[btn]=false; });
+// clic souris (confort web) : chaque jeu peut définir cur.click(cellX,cellY)
+canvas.addEventListener('click',e=>{ if(scene!=='play'||!cur||!cur.click) return;
+  const r=canvas.getBoundingClientRect(); const mx=(e.clientX-r.left)/r.width*FW, my=(e.clientY-r.top)/r.height*FH;
+  cur.click(mx,my); });
+
+/* ============================================================================
+   MOTEUR / boucle
+   ==========================================================================*/
+let raf=null, frame=0;
+function loop(){ frame++;
+  if(scene==='play'&&cur){ cur.update(); cur.draw(); if(cur.hud) setHud(cur.hud()); }
+  else if(cur&&cur.attract){ cur.attract(); }        // fond animé sous les overlays
+  raf=requestAnimationFrame(loop);
+}
+function setHud(html){ document.getElementById('hud').innerHTML=html||''; }
+function setName(html){ document.getElementById('gameName').innerHTML=html||''; }
+
+/* overlays */
+const elMenu=document.getElementById('menu'), elIntro=document.getElementById('intro'),
+      elOver=document.getElementById('over');
+function show(el){ [elMenu,elIntro,elOver].forEach(o=>o.classList.add('hidden')); if(el) el.classList.remove('hidden'); }
+
+function toMenu(){ scene='menu'; cur=null; show(elMenu); setHud(''); setName('Choisis un jeu'); }
+function openIntro(g){ cur=g; scene='intro'; show(elIntro);
+  document.getElementById('introTitle').textContent=g.label;
+  document.getElementById('introDesc').innerHTML=g.help;
+  setName('<b>'+g.label+'</b>'); setHud(''); if(g.attractInit)g.attractInit(); }
+function startPlay(){ if(!cur) return; scene='play'; show(null); cur.init(); }
+function gameOver(title,color,desc){ scene='over'; show(elOver);
+  document.getElementById('overTitle').textContent=title;
+  document.getElementById('overTitle').style.color=color||'';
+  document.getElementById('overDesc').innerHTML=desc||'';
+}
+document.getElementById('playBtn').onclick=startPlay;
+document.getElementById('backBtn').onclick=toMenu;
+document.getElementById('menuBtn').onclick=toMenu;
+document.getElementById('againBtn').onclick=()=>{ scene='play'; show(null); cur.init(); };
+
+/* ============================================================================
+   JEU 1 — LUMIÈRE (miroirs)  ★ nouveau, 2 boutons X / Y
+   Un rayon part d'un émetteur. On place des miroirs (/ ou \) pour le dévier
+   jusqu'aux cibles. Placement : bouton X (F) balaie la COLONNE et la fige ;
+   bouton Y (J) balaie la LIGNE et pose le miroir ; puis X = pivoter / \,
+   Y = valider. Niveaux : de plus en plus de miroirs, de cibles, d'émetteurs.
+   Grille de cellules 4px -> 48 x 16.
+   ==========================================================================*/
+const Lumiere=(()=>{
+  const CS=4, CW=FW/CS, CH=FH/CS;            // 48 x 16
+  // niveaux : émetteurs {x,y,dx,dy}, cibles [{x,y}], budget de miroirs
+  const LEVELS=[
+    { emit:[{x:0,y:8,dx:1,dy:0}], targets:[{x:44,y:2}], budget:3,
+      tip:"1 miroir suffit : dévie le rayon vers le haut." },
+    { emit:[{x:0,y:2,dx:1,dy:0}], targets:[{x:3,y:13}], budget:4,
+      tip:"Descends puis reviens : 2 miroirs." },
+    { emit:[{x:0,y:1,dx:1,dy:0}], targets:[{x:15,y:1},{x:30,y:14}], budget:4,
+      tip:"Une cible sur le passage, l'autre plus bas." },
+    { emit:[{x:0,y:1,dx:1,dy:0}], targets:[{x:9,y:14}], budget:5,
+      tip:"Serpente : 3 miroirs pour finir en bas à gauche." },
+    { emit:[{x:0,y:2,dx:1,dy:0},{x:0,y:13,dx:1,dy:0}], targets:[{x:44,y:2},{x:44,y:13}], budget:6,
+      tip:"Deux sources, deux cibles : croise les rayons." },
+  ];
+  let lv, mirrors, budget, mode, gx, gy, gdir, orient, orientT, litSet, win, winT, msgT, badT;
+  function levelInit(i){
+    lv=LEVELS[i]; mirrors=[]; budget=lv.budget;
+    mode='x'; gx=0; gdir=1; gy=0; orient=0; orientT=0; win=false; winT=0; msgT=0; badT=0;
+    litSet=new Set(); simulate();
+  }
+  function init(){ Lumiere.level=Lumiere.level||0; if(Lumiere.level>=LEVELS.length)Lumiere.level=0; levelInit(Lumiere.level); }
+  function keyAt(x,y){ return x+','+y; }
+  function mirrorAt(x,y){ return mirrors.find(m=>m.x===x&&m.y===y); }
+  function occupied(x,y){ // cellule non libre pour poser (émetteur/cible)
+    if(lv.emit.some(e=>e.x===x&&e.y===y)) return true;
+    if(lv.targets.some(t=>t.x===x&&t.y===y)) return true;
+    return false;
+  }
+  // simule les rayons, remplit litSet + segments à dessiner
+  let segs=[];
+  function reflect(dx,dy,o){ return o===0 ? [-dy,-dx] : [dy,dx]; } // 0='/' 1='\'
+  function simulate(){
+    segs=[]; litSet=new Set();
+    for(const e of lv.emit){
+      let x=e.x, y=e.y, dx=e.dx, dy=e.dy, steps=0;
+      let sx=x*CS+CS/2, sy=y*CS+CS/2;               // point de départ (pixel)
+      const pts=[[e.dx===1?0:sx, sy]];              // démarre au bord si émetteur à gauche
+      // si la cellule de départ est une cible, elle compte
+      if(lv.targets.some(t=>t.x===x&&t.y===y)) litSet.add(keyAt(x,y));
+      while(steps++<600){
+        x+=dx; y+=dy;
+        if(x<0||x>=CW||y<0||y>=CH){ pts.push([ (x<0?0:x>=CW?FW-1:x*CS+CS/2), (y<0?0:y>=CH?FH-1:y*CS+CS/2) ]); break; }
+        if(lv.targets.some(t=>t.x===x&&t.y===y)) litSet.add(keyAt(x,y));
+        const m=mirrorAt(x,y);
+        if(m){ [dx,dy]=reflect(dx,dy,m.o); pts.push([x*CS+CS/2, y*CS+CS/2]); }
+      }
+      segs.push(pts);
+    }
+    // victoire : toutes les cibles allumées
+    const allLit=lv.targets.every(t=>litSet.has(keyAt(t.x,t.y)));
+    if(allLit && !win){ win=true; winT=90; }
+  }
+  function place(){ // pose/pivote un miroir à (gx,gy)
+    if(occupied(gx,gy)){ badT=12; return; }
+    const ex=mirrorAt(gx,gy);
+    if(ex){ mode='orient'; orient=ex.o; orientT=100; simulate(); return; } // ré-éditer
+    if(budget<=0){ badT=12; return; }
+    mirrors.push({x:gx,y:gy,o:0}); budget--; mode='orient'; orient=0; orientT=100; simulate();
+  }
+  function press(btn){
+    if(win) return;
+    if(mode==='x'){ if(btn==='GH'){ mode='y'; gy=0; gdir=1; } }
+    else if(mode==='y'){ if(btn==='DH'){ place(); } else if(btn==='GH'){ mode='x'; } }
+    else if(mode==='orient'){
+      const m=mirrorAt(gx,gy);
+      if(btn==='GH'){ if(m){ m.o^=1; orient=m.o; orientT=100; simulate(); } }      // pivoter
+      else if(btn==='DH'){ mode='x'; orientT=0; simulate(); }                       // valider
+    }
+  }
+  function update(){
+    if(win){ if(--winT<=0){ Lumiere.level=(Lumiere.level+1)%LEVELS.length;
+        if(Lumiere.level===0){ gameOver('BRAVO !', COL.c1, 'Tous les niveaux résolus. <b>Rejouer ?</b>'); return; }
+        gameOver('NIVEAU '+(Lumiere.level)+' ✓', COL.c1, 'Miroirs bien placés. <b>Niveau suivant.</b>');
+        // enchaîne : on relance directement en play sur le niveau suivant
+        scene='play'; show(null); levelInit(Lumiere.level); }
+      return; }
+    if(msgT>0)msgT--; if(badT>0)badT--;
+    if(mode==='x'){ if((frame&1)===0){ gx+=gdir; if(gx>=CW-1){gx=CW-1;gdir=-1;} if(gx<=0){gx=0;gdir=1;} } }
+    else if(mode==='y'){ if((frame&1)===0){ gy+=gdir; if(gy>=CH-1){gy=CH-1;gdir=-1;} if(gy<=0){gy=0;gdir=1;} } }
+    else if(mode==='orient'){ if(--orientT<=0){ mode='x'; simulate(); } }
+  }
+  function drawMirror(x,y,o,bright){
+    const c=bright?COL.core:'#c8d2ff';
+    for(let i=0;i<CS;i++){ const yy=o===0 ? (CS-1-i) : i;           // '/' ou '\'
+      px(x*CS+i, y*CS+yy, c, bright?1:0.9); }
+  }
+  function draw(){
+    clearBG(); drawSeps();
+    // rayons (glow + coeur)
+    for(const pts of segs){ for(let i=0;i<pts.length-1;i++){
+      linepx(pts[i][0],pts[i][1],pts[i+1][0],pts[i+1][1], COL.beam, 0.9);
+    }}
+    // scintillement le long des rayons
+    for(const pts of segs){ for(let i=0;i<pts.length-1;i++){
+      const t=((frame*0.5)%12)/12; const x=pts[i][0]+(pts[i+1][0]-pts[i][0])*t, y=pts[i][1]+(pts[i+1][1]-pts[i][1])*t;
+      px(x,y,COL.core,1); }}
+    // émetteurs
+    for(const e of lv.emit){ const cx=e.x*CS+CS/2, cy=e.y*CS+CS/2;
+      for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++) px(cx+dx,cy+dy, hsv(40,120,220),0.9);
+      px(cx,cy,COL.core,1); }
+    // cibles (anneau pulsant, vert vif si allumée)
+    for(const t of lv.targets){ const lit=litSet.has(keyAt(t.x,t.y));
+      const cx=t.x*CS+CS/2, cy=t.y*CS+CS/2;
+      const pulse=0.5+0.5*Math.sin(frame*0.2);
+      const c= lit ? COL.c1 : hsv(150,200,80+80*pulse);
+      for(let a=0;a<8;a++){ const ang=a/8*Math.PI*2; px(cx+Math.round(Math.cos(ang)*1.7), cy+Math.round(Math.sin(ang)*1.7), c, lit?1:0.7); }
+      px(cx,cy, lit?COL.core:c, 1);
+      if(lit) for(let a=0;a<8;a++){ const ang=a/8*Math.PI*2+frame*0.1; px(cx+Math.round(Math.cos(ang)*3), cy+Math.round(Math.sin(ang)*3), COL.c1, 0.4); }
+    }
+    // miroirs posés
+    for(const m of mirrors){ const blink=(mode==='orient'&&m.x===gx&&m.y===gy&&(frame>>2&1)); drawMirror(m.x,m.y,m.o,blink); }
+    // guide de placement
+    if(mode==='x'){ const a=0.25+0.25*Math.sin(frame*0.3);
+      for(let y=0;y<FH;y++) px(gx*CS+CS/2, y, COL.c1, a); }
+    else if(mode==='y'){
+      for(let y=0;y<FH;y++) px(gx*CS+CS/2, y, COL.c1, 0.12);
+      const cx=gx*CS+CS/2, cy=gy*CS+CS/2; const a=0.5+0.5*Math.sin(frame*0.4);
+      px(cx,cy,COL.core,1); px(cx-1,cy,COL.c1,a); px(cx+1,cy,COL.c1,a); px(cx,cy-1,COL.c1,a); px(cx,cy+1,COL.c1,a);
+    }
+    if(badT>0){ for(let y=0;y<FH;y+=3) px(gx*CS+CS/2,y,COL.erode,0.6); }
+    if(win){ for(let i=0;i<3;i++){ const x=Math.random()*FW,y=Math.random()*FH; px(x,y,COL.core,Math.random()); } }
+  }
+  function hud(){
+    const solved=litSet.size, total=lv.targets.length;
+    return '<span class="p1"><span class="lab">Niveau</span> <b>'+(Lumiere.level+1)+'</b><span class="lab">/'+LEVELS.length+'</span></span>'
+      +'<span class="lab">Cibles</span> <b style="color:#39d353">'+Math.min(solved,total)+'/'+total+'</b>'
+      +'<span class="lab">Miroirs restants</span> <b>'+budget+'</b>';
+  }
+  function click(mx,my){ if(win) return; const cx=mx/CS|0, cy=my/CS|0;
+    if(cx<0||cx>=CW||cy<0||cy>=CH) return;
+    if(occupied(cx,cy)){ badT=12; return; }
+    const ex=mirrors.find(m=>m.x===cx&&m.y===cy);
+    if(ex){ if(ex.o===0){ ex.o=1; } else { mirrors=mirrors.filter(m=>m!==ex); budget++; } }  // / -> \ -> retiré
+    else { if(budget<=0){ badT=12; return; } mirrors.push({x:cx,y:cy,o:0}); budget--; }
+    mode='x'; simulate(); }
+  function attractInit(){ Lumiere.level=0; levelInit(0); }
+  function attract(){ // fond animé simple sous l'intro
+    clearBG(); drawSeps();
+    for(const t of LEVELS[0].targets){ const cx=t.x*CS+CS/2, cy=t.y*CS+CS/2;
+      px(cx,cy, hsv(150,200,150),0.8); }
+  }
+  return { label:'LUMIÈRE', tag:'reflets · 2 boutons',
+    help:'Un rayon part d\'un <b>émetteur</b>. Place des <b>miroirs</b> pour le dévier jusqu\'à la <b>cible</b>.<br><br>'
+      +'<b>Bouton X</b> (<kbd>F</kbd>) : un guide vertical <b>balaie</b> — appuie pour <b>figer la colonne</b>.<br>'
+      +'<b>Bouton Y</b> (<kbd>J</kbd>) : un point <b>balaie en hauteur</b> — appuie pour <b>poser le miroir</b>.<br>'
+      +'Miroir posé : <kbd>F</kbd> = <b>pivoter</b> <span style="color:#c8d2ff">/ \\</span> · <kbd>J</kbd> = <b>valider</b>.<br><br>'
+      +'Allume <b>toutes les cibles</b> pour passer au niveau suivant (de plus en plus de miroirs, cibles et émetteurs). '
+      +'<kbd>R</kbd> recommence le niveau.<br><span style="color:#6b6b85">(Confort web : tu peux aussi <b>cliquer</b> une case — clic = poser <span style="color:#c8d2ff">/</span>, re-clic = <span style="color:#c8d2ff">\\</span>, 3ᵉ clic = retirer.)</span>',
+    init, update, draw, press, click, hud, attractInit, attract };
+})();
+
+/* ============================================================================
+   JEU 2 — STACKER (duel dans la longueur)   [portage du proto v3]
+   Un bouton par joueur : F pose J1, J pose J2.
+   ==========================================================================*/
+const Stacker=(()=>{
+  const COL_W=4, REACH=20, START_H=24;
+  const baseSpeed=0.9, speedStep=0.14, speedMax=3.2, fireSpeed=2.8, dmgDivisor=3, perfectBonus=3;
+  const HUE1s=96, HUE2s=150;
+  let st;
+  function heightCap(c){ if(c>=REACH-1)return 8; if(c>=REACH-4)return 16; return START_H; }
+  function moveSpeed(c){ return Math.min(speedMax, baseSpeed+c*speedStep); }
+  function frontX(side,col){ return side===1 ? (col+1)*COL_W : FW-(col+1)*COL_W; }
+  function colX(side,col){ return side===1 ? col*COL_W : FW-(col+1)*COL_W; }
+  function makePlayer(side){ return { side, hueBase:side===1?HUE1s:HUE2s, stack:[], slider:null, over:false, won:false, hueShift:0 }; }
+  function spawnSlider(pl){ const col=pl.stack.length; if(col>=REACH){ pl.won=true; return; }
+    const prev=pl.stack[col-1]; const h=Math.min(prev?prev.h:START_H, heightCap(col));
+    pl.slider={ y:0, h, dir:1, speed:moveSpeed(col) }; }
+  function init(){ st={ p1:makePlayer(1), p2:makePlayer(2), shots:[], sparks:[], falls:[], t:0, over:false };
+    spawnSlider(st.p1); spawnSlider(st.p2); }
+  function lockRow(pl){ if(!st||pl.over||pl.won||!pl.slider||st.over) return;
+    const s=pl.slider, col=pl.stack.length, below=pl.stack[col-1]||{y:0,h:FH};
+    const nt=Math.max(s.y,below.y), nb=Math.min(s.y+s.h,below.y+below.h), nh=Math.round(nb-nt);
+    if(nh<=0){ collapse(pl); return; }
+    const perfect=(Math.round(s.h-nh)<=0), x=colX(pl.side,col);
+    if(s.y<nt) addFall(pl,x,s.y,Math.round(nt-s.y));
+    if(s.y+s.h>nb) addFall(pl,x,nb,Math.round(s.y+s.h-nb));
+    pl.hueShift=(pl.hueShift+17)%60; pl.stack.push({y:Math.round(nt),h:nh,hue:pl.hueBase+pl.hueShift-30});
+    fireVolley(pl,nh,perfect);
+    if(pl.stack.length>=REACH){ pl.won=true; finish(pl.side); return; } spawnSlider(pl); }
+  function collapse(pl){ pl.over=true; addFall(pl,colX(pl.side,pl.stack.length),pl.slider.y,pl.slider.h); pl.slider=null; finish(pl.side===1?2:1); }
+  function fireVolley(pl,h,perfect){ const foe=pl.side===1?st.p2:st.p1;
+    const n=Math.max(1,Math.round(h/dmgDivisor))+(perfect?perfectBonus:0), col=pl.stack.length-1;
+    const fx=frontX(pl.side,col), vx=pl.side===1?fireSpeed:-fireSpeed, bar=pl.stack[col];
+    const foeTip=foe.stack[foe.stack.length-1];
+    const tgtX=frontX(foe.side,Math.max(0,foe.stack.length-1)), tgtY=foeTip?foeTip.y+foeTip.h/2:FH/2;
+    const time=Math.abs(tgtX-fx)/fireSpeed;
+    for(let i=0;i<n;i++){ const y0=bar.y+Math.random()*bar.h, ty=tgtY+(Math.random()-0.5)*6;
+      st.shots.push({x:fx,y:y0,vx,vy:(ty-y0)/Math.max(1,time),owner:pl.side,delay:i*3}); } }
+  function update(){ st.t++;
+    for(const pl of [st.p1,st.p2]){ const s=pl.slider; if(!s)continue; s.y+=s.dir*s.speed;
+      if(s.y<=0){s.y=0;s.dir=1;} if(s.y+s.h>=FH){s.y=FH-s.h;s.dir=-1;} }
+    for(const p of st.shots){ if(p.delay>0){p.delay--;continue;} p.x+=p.vx; p.y+=p.vy;
+      const foe=p.owner===1?st.p2:st.p1, tipX=frontX(foe.side,Math.max(0,foe.stack.length-1));
+      const reached=p.owner===1?(p.x>=tipX):(p.x<=tipX); if(reached){ erode(foe,p); p.dead=true; }
+      if(p.y<0||p.y>FH)p.dead=true; }
+    st.shots=st.shots.filter(p=>!p.dead&&p.x>-3&&p.x<FW+3);
+    for(const k of st.sparks){k.x+=k.vx;k.y+=k.vy;k.vy+=0.05;k.life--;} st.sparks=st.sparks.filter(k=>k.life>0);
+    for(const f of st.falls){f.y+=f.vy;f.vy+=0.35;} st.falls=st.falls.filter(f=>f.y<FH+6); }
+  function erode(foe,p){ const tip=foe.stack[foe.stack.length-1];
+    if(!tip){ addSpark(p.x,p.y,-Math.sign(p.vx),true); if(!foe.over){foe.over=true;finish(foe.side===1?2:1);} return; }
+    if(p.y<tip.y+tip.h/2){ tip.y+=1; tip.h-=1; } else { tip.h-=1; } addSpark(p.x,p.y,-Math.sign(p.vx));
+    if(tip.h<=0){ addFall(foe,colX(foe.side,foe.stack.length-1),tip.y,3,true); foe.stack.pop(); addSpark(p.x,p.y,-Math.sign(p.vx),true);
+      if(foe.slider){ const nc=foe.stack.length; foe.slider.h=Math.min(foe.slider.h,heightCap(nc)); }
+      if(foe.stack.length===0&&!foe.over){foe.over=true;finish(foe.side===1?2:1);} } }
+  function addSpark(x,y,dir,big=false){ const n=big?9:3; for(let i=0;i<n;i++) st.sparks.push({x:x+(Math.random()-0.5)*2,y,vx:dir*Math.random()*1,vy:(Math.random()-0.5)*1.3,life:big?16:9,big}); }
+  function addFall(pl,x,y,h){ st.falls.push({x,y,h,w:COL_W,vy:0.4,hue:pl.hueBase}); }
+  function drawColBar(side,x,y,h,hue){ const fill=hsv(hue,220,235),lit=hsv(hue,110,255),sh=hsv(hue,235,120);
+    for(let j=0;j<h;j++)for(let i=0;i<COL_W;i++){ const front=side===1?(i===COL_W-1):(i===0), back=side===1?(i===0):(i===COL_W-1);
+      px(x+i,y+j, front?lit:(back?sh:fill),0.95); } }
+  function draw(){ clearBG(); drawSeps(); ctx.fillStyle='#0a0a12'; ctx.fillRect(FW*S/2-1,0,2,canvas.height);
+    for(const pl of [st.p1,st.p2]){ for(let c=0;c<pl.stack.length;c++){ const b=pl.stack[c]; drawColBar(pl.side,colX(pl.side,c),b.y,b.h,b.hue); }
+      if(pl.slider){ const s=pl.slider,c=pl.stack.length; drawColBar(pl.side,colX(pl.side,c),s.y,s.h,pl.hueBase);
+        const a=0.4+0.4*Math.sin(st.t*0.35); for(let j=0;j<s.h;j++) px(colX(pl.side,c)+(pl.side===1?COL_W-1:0),s.y+j,COL.core,a*0.5); } }
+    for(const f of st.falls){ for(let j=0;j<f.h;j++)for(let i=0;i<f.w;i++) px(f.x+i,f.y+j,hsv(f.hue,180,150),0.8); }
+    for(const p of st.shots){ if(p.delay>0)continue; px(p.x,p.y,COL.shot,1); px(p.x-Math.sign(p.vx),p.y,COL.shot,0.4); }
+    for(const k of st.sparks) px(k.x,k.y,k.big?COL.core:COL.erode,Math.max(0,k.life/15)); }
+  function finish(winner){ gameOver(winner===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE', winner===1?COL.c1:COL.c2, 'Centre atteint ou tour rasée. <b>Rejouer ?</b>'); }
+  function press(btn){ if(btn==='GH') lockRow(st.p1); if(btn==='DH') lockRow(st.p2); }
+  function hud(){ return '<span class="p1"><span class="lab">J1 portée</span> <b>'+st.p1.stack.length+'</b><span class="lab">/'+REACH+'</span></span>'
+    +'<span style="color:#6b6b85">VS</span><span class="p2"><span class="lab">J2 portée</span> <b>'+st.p2.stack.length+'</b><span class="lab">/'+REACH+'</span></span>'; }
+  function attract(){ clearBG(); drawSeps(); }
+  return { label:'STACKER', tag:'timing · 1 bouton/joueur',
+    help:'Duel <b>dans la longueur</b>. Une barre <b>glisse</b> en hauteur — appuie pour la <b>poser</b> devant la précédente. '
+      +'Ta tour <b>avance vers le centre</b> et <b>tire droit devant</b> : plus tu poses haut et aligné, plus tu <b>érodes</b> l\'autre.<br><br>'
+      +'<span class="k1">J1</span> <kbd>F</kbd>/<kbd>Espace</kbd> &nbsp;·&nbsp; <span class="k2">J2</span> <kbd>J</kbd>/<kbd>Entrée</kbd>',
+    init, update, draw, press, hud, attract };
+})();
+
+/* ============================================================================
+   JEU 3 — PONG   [portage du firmware ino]
+   J1 : F haut / V bas.  J2 : J haut / N bas.  Premier à 7.
+   ==========================================================================*/
+const Pong=(()=>{
+  const PAD_H=12,PAD_W=3,PAD_X=2,WIN=7,PAD_SPD=1.5,BALL_SPD=1.3,BALL_MAX=3.1,BALL_ACC=1.06;
+  let Ay,By,bx,by,vx,vy,s1,s2,serveTo,serveCd,winner;
+  function serve(){ bx=FW/2; by=FH/2; const a=(Math.random()*0.6-0.3), dir=serveTo===1?-1:1; vx=dir*BALL_SPD; vy=BALL_SPD*Math.tan(a); serveCd=50; }
+  function init(){ Ay=FH/2-PAD_H/2; By=Ay; s1=s2=0; winner=0; serveTo=Math.random()<0.5?1:2; serve(); }
+  function bounce(side){ const py=side===1?Ay:By, rel=((by-py)/PAD_H)-0.5, sp=Math.min(BALL_MAX,Math.hypot(vx,vy)*BALL_ACC), ang=rel*1.1, dir=side===1?1:-1;
+    vx=dir*sp*Math.cos(ang); vy=sp*Math.sin(ang); bx=side===1?(PAD_X+PAD_W+1):(FW-PAD_X-PAD_W-1); }
+  function point(scorer){ if(s1>=WIN){winner=1;return finish(1);} if(s2>=WIN){winner=2;return finish(2);} serveTo=scorer===1?2:1; serve(); }
+  function update(){ const d1=(held.GH?-1:0)+(held.GB?1:0), d2=(held.DH?-1:0)+(held.DB?1:0);
+    Ay=Math.max(0,Math.min(FH-PAD_H,Ay+d1*PAD_SPD)); By=Math.max(0,Math.min(FH-PAD_H,By+d2*PAD_SPD));
+    if(serveCd>0){serveCd--;return;} bx+=vx; by+=vy;
+    if(by<=0){by=0;vy=Math.abs(vy);} if(by>=FH-1){by=FH-1;vy=-Math.abs(vy);}
+    if(vx<0&&bx<=PAD_X+PAD_W&&bx>PAD_X-2&&by>=Ay-1&&by<=Ay+PAD_H) bounce(1);
+    const p2x=FW-PAD_X-PAD_W; if(vx>0&&bx>=p2x&&bx<p2x+PAD_W+2&&by>=By-1&&by<=By+PAD_H) bounce(2);
+    if(bx<-1){s2++;point(2);} if(bx>FW+1){s1++;point(1);} }
+  function draw(){ clearBG();
+    for(let y=1;y<FH;y+=4){ px(FW/2,y,COL.sep,1); px(FW/2,y+1,COL.sep,1); }
+    const c1=hsv(HUE1,220,235),c2=hsv(HUE2,220,235);
+    for(let j=0;j<PAD_H;j++)for(let i=0;i<PAD_W;i++){ px(PAD_X+i,Ay+j,c1,1); px(FW-PAD_X-PAD_W+i,By+j,c2,1); }
+    for(let dy=0;dy<2;dy++)for(let dx=0;dx<2;dx++) px(bx+dx,by+dy,COL.shot,1); }
+  function finish(w){ gameOver(w===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE', w===1?COL.c1:COL.c2, 'Premier à '+WIN+'. <b>Rejouer ?</b>'); }
+  function hud(){ return '<span class="p1"><span class="lab">J1</span> <b>'+s1+'</b></span><span style="color:#6b6b85">—</span><span class="p2"><span class="lab">J2</span> <b>'+s2+'</b></span>'; }
+  function attract(){ clearBG(); for(let y=1;y<FH;y+=4) px(FW/2,y,COL.sep,1); }
+  return { label:'PONG', tag:'2 boutons/joueur',
+    help:'Deux raquettes, la balle accélère et rebondit selon l\'impact. Premier à <b>7</b>.<br><br>'
+      +'<span class="k1">J1</span> <kbd>F</kbd> haut / <kbd>V</kbd> bas &nbsp;·&nbsp; <span class="k2">J2</span> <kbd>J</kbd> haut / <kbd>N</kbd> bas',
+    init, update, draw, hud, attract };
+})();
+
+/* ============================================================================
+   JEU 4 — TRON   [portage du firmware ino]
+   J1 : F tourne (horaire).  J2 : J tourne (anti-horaire). Toucher un mur/trace = perdu.
+   ==========================================================================*/
+const Tron=(()=>{
+  const STEP=2, DX=[1,0,-1,0], DY=[0,1,0,-1];
+  let occ, x1,y1,d1, x2,y2,d2, cd, winner, parts;
+  function init(){ occ=new Uint8Array(FW*FH); parts=[];
+    x1=8;y1=FH/2|0;d1=0; x2=FW-9;y2=FH/2|0;d2=2; occ[y1*FW+x1]=1; occ[y2*FW+x2]=2; cd=STEP; winner=0; }
+  function hit(x,y){ return x<0||x>=FW||y<0||y>=FH||occ[y*FW+x]!==0; }
+  function spawn(x,y,side){ for(let k=0;k<3;k++) parts.push({x:x+0.5,y:y+0.5,vx:(Math.random()-0.5)/1.1,vy:(Math.random()-0.5)/1.1,life:8+Math.random()*8|0,side}); }
+  function press(btn){ if(btn==='GH') d1=(d1+1)&3; if(btn==='DH') d2=(d2+3)&3; }
+  function update(){ for(const p of parts){ p.x+=p.vx;p.y+=p.vy;p.vx*=0.92;p.vy*=0.92;p.life--; } parts=parts.filter(p=>p.life>0);
+    if(--cd>0)return; cd=STEP;
+    let a=x1+DX[d1],b=y1+DY[d1],c=x2+DX[d2],e=y2+DY[d2]; let c1=hit(a,b),c2=hit(c,e); if(a===c&&b===e){c1=c2=true;}
+    if(c1&&c2)return finish(0); if(c1)return finish(2); if(c2)return finish(1);
+    x1=a;y1=b;occ[b*FW+a]=1; x2=c;y2=e;occ[e*FW+c]=2; spawn(x1,y1,1); spawn(x2,y2,2); }
+  function draw(){ clearBG();
+    const pulse=0.62+0.38*Math.sin(frame*0.16);
+    const c1=hsv(HUE1,220,235*pulse|0), c2=hsv(HUE2,220,235*pulse|0), g1=hsv(HUE1,220,70*pulse|0), g2=hsv(HUE2,220,70*pulse|0);
+    for(let y=0;y<FH;y++)for(let x=0;x<FW;x++){ const o=occ[y*FW+x]; if(!o)continue;
+      const core=o===1?c1:c2, halo=o===1?g1:g2;
+      if(x>0&&!occ[y*FW+x-1])px(x-1,y,halo,1); if(x<FW-1&&!occ[y*FW+x+1])px(x+1,y,halo,1);
+      if(y>0&&!occ[(y-1)*FW+x])px(x,y-1,halo,1); if(y<FH-1&&!occ[(y+1)*FW+x])px(x,y+1,halo,1);
+      px(x,y,core,1); }
+    for(const p of parts){ const v=Math.min(200,p.life*14); px(p.x|0,p.y|0, p.side===1?hsv(HUE1,180,v):hsv(HUE2,180,v),1); }
+    for(let hd=0;hd<2;hd++){ const hx=hd?x2:x1,hy=hd?y2:y1,hue=hd?HUE2:HUE1;
+      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){ if(!dx&&!dy)continue; px(hx+dx,hy+dy,hsv(hue,180,120),1); } }
+    px(x1,y1,COL.core,1); px(x2,y2,COL.core,1); }
+  function finish(w){ gameOver(w===0?'ÉGALITÉ':(w===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE'), w===2?COL.c2:COL.c1, 'Percuté ! <b>Rejouer ?</b>'); }
+  function hud(){ return '<span class="lab">Évite les murs et les traces</span>'; }
+  function attract(){ clearBG(); }
+  return { label:'TRON', tag:'survie · 1 bouton/joueur',
+    help:'Deux motos-lumière avancent seules et laissent une traînée. <b>Tourne</b> pour éviter les murs et forcer l\'autre à percuter.<br><br>'
+      +'<span class="k1">J1</span> <kbd>F</kbd> tourne (horaire) &nbsp;·&nbsp; <span class="k2">J2</span> <kbd>J</kbd> tourne (anti-horaire)',
+    init, update, draw, press, hud, attract };
+})();
+
+/* ============================================================================
+   JEU 5 — PUISSANCE 4   [portage du firmware ino] — 2 boutons partagés
+   F = déplacer le curseur · J = lâcher. Aligner 4. (les joueurs se passent le pad)
+   ==========================================================================*/
+const Puiss=(()=>{
+  const COLS=7,ROWS=6,CELL=8,ORBS=14;
+  let g, cur, turn, winner, orbs, parts;
+  function ox(){ return (FW-COLS*CELL)/2|0; } function oy(){ return ((FH-ROWS*CELL)/2+2)|0; }
+  function init(){ g=new Uint8Array(COLS*ROWS); cur=COLS>>1; turn=1; winner=0; parts=[];
+    orbs=[]; for(let i=0;i<ORBS;i++) orbs.push({x:Math.random()*FW,y0:Math.random()*FH,spd:0.12+0.2*Math.random(),hue:188+Math.random()*48|0}); }
+  function drop(col){ for(let r=ROWS-1;r>=0;r--) if(!g[r*COLS+col]) return r; return -1; }
+  function win(col,row,who){ const dd=[[1,0],[0,1],[1,1],[1,-1]];
+    for(const[a,b]of dd){ let cnt=1; for(let s=-1;s<=1;s+=2){ let c=col+a*s,r=row+b*s;
+      while(c>=0&&c<COLS&&r>=0&&r<ROWS&&g[r*COLS+c]===who){cnt++;c+=a*s;r+=b*s;} } if(cnt>=4)return true; } return false; }
+  function spawn(x,y,side){ for(let k=0;k<10;k++) parts.push({x,y,vx:(Math.random()-0.5)*1.6,vy:-(Math.random()*1.4),life:12+Math.random()*10|0,side}); }
+  function press(btn){ if(btn==='GH'){ cur=(cur+1)%COLS; }
+    else if(btn==='DH'){ const r=drop(cur); if(r>=0){ g[r*COLS+cur]=turn;
+      spawn(ox()+cur*CELL+CELL/2, oy()+r*CELL+CELL/2, turn);
+      if(win(cur,r,turn)){ winner=turn; return finish(turn); } turn=turn===1?2:1; } } }
+  function update(){ for(const p of parts){ p.x+=p.vx;p.y+=p.vy;p.vy+=0.06;p.vx*=0.96;p.life--; } parts=parts.filter(p=>p.life>0); }
+  function draw(){ clearBG('#08040e');
+    for(const o of orbs){ const y=(o.y0+frame*o.spd)%FH; px(o.x,y,hsv(o.hue,180,60),0.5); }
+    const OX=ox(),OY=oy(), pulse=0.68+0.32*Math.sin(frame*0.11);
+    for(let c=0;c<COLS;c++)for(let r=0;r<ROWS;r++){ const x=OX+c*CELL,y=OY+r*CELL,v=g[r*COLS+c];
+      const col=v===1?hsv(HUE1,220,235*pulse|0):v===2?hsv(HUE2,220,235*pulse|0):'#100818';
+      for(let dy=1;dy<CELL-1;dy++)for(let dx=1;dx<CELL-1;dx++) px(x+dx,y+dy,col,1); }
+    const cc=turn===1?hsv(HUE1,220,255*pulse|0):hsv(HUE2,220,255*pulse|0), cx=OX+cur*CELL+CELL/2;
+    px(cx,OY-2,cc,1); px(cx-1,OY-3,cc,1); px(cx+1,OY-3,cc,1);
+    for(const p of parts){ const v=Math.min(235,p.life*16); px(p.x|0,p.y|0,p.side===1?hsv(HUE1,160,v):hsv(HUE2,160,v),1); } }
+  function finish(w){ gameOver(w===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE', w===1?COL.c1:COL.c2, '4 alignés ! <b>Rejouer ?</b>'); }
+  function hud(){ return '<span class="lab">Au tour de</span> <b style="color:'+(turn===1?COL.c1:COL.c2)+'">Joueur '+turn+'</b>'; }
+  function attract(){ clearBG('#08040e'); }
+  return { label:'PUISSANCE 4', tag:'tour par tour · 2 boutons partagés',
+    help:'Tour par tour, on se <b>passe la manette</b>. Aligne <b>4 jetons</b>.<br><br>'
+      +'<kbd>F</kbd> = déplacer le curseur &nbsp;·&nbsp; <kbd>J</kbd> = lâcher un jeton',
+    init, update, draw, press, hud, attract };
+})();
+
+/* ============================================================================
+   JEU 6 — RÉFLEXE   [portage du proto 2-reflexe]
+   Rouge = attends, flash blanc = GO. Premier à appuyer pousse le front. Faux départ puni.
+   J1 : F/Espace · J2 : J/Entrée
+   ==========================================================================*/
+const Reflexe=(()=>{
+  const REACH=12,minWait=60,maxWait=200,flashFrames=26,resetFrames=70;
+  let st;
+  const C={arm:'#3a0d12',flash:'#ffffff',bad:'#ff4d5e'};
+  function rand(a,b){ return a+Math.floor(Math.random()*(b-a)); }
+  function init(){ st={front:FW/2,phase:'wait',timer:rand(minWait,maxWait),winner:0,fault:0,t:0,over:false,pulse:0,sparks:[]}; }
+  function nextRound(){ st.phase='wait'; st.timer=rand(minWait,maxWait); st.winner=0; st.fault=0; }
+  function press(btn){ const who=btn==='GH'?1:(btn==='DH'?2:0); if(!who)return; if(st.phase==='result')return;
+    if(st.phase==='wait'){ st.fault=who; st.winner=who===1?2:1; resolve(true); return; }
+    if(st.phase==='go'&&!st.winner){ st.winner=who; resolve(false); } }
+  function resolve(fault){ st.phase='result'; st.timer=resetFrames; st.pulse=14;
+    const dir=st.winner===1?1:-1, u=FW/(REACH*2); st.front=Math.max(0,Math.min(FW,st.front+dir*u));
+    for(let i=0;i<16;i++) st.sparks.push({x:st.front,y:Math.random()*FH,vx:dir*Math.random()*2,vy:(Math.random()-0.5)*2,life:16,c:st.winner===1?COL.c1:COL.c2});
+    if(st.front<=2) finish(2); else if(st.front>=FW-2) finish(1); }
+  function update(){ st.t++; if(st.pulse>0)st.pulse--;
+    if(st.phase==='wait'){ if(--st.timer<=0){st.phase='go';st.timer=flashFrames;st.pulse=flashFrames;} }
+    else if(st.phase==='go'){ if(--st.timer<=0){st.phase='result';st.timer=resetFrames;} }
+    else if(st.phase==='result'){ if(--st.timer<=0&&!st.over) nextRound(); }
+    for(const k of st.sparks){k.x+=k.vx;k.y+=k.vy;k.vy+=0.05;k.life--;} st.sparks=st.sparks.filter(k=>k.life>0); }
+  function draw(){ let bg=COL.bg; if(st.phase==='wait')bg=C.arm; clearBG(bg);
+    if(st.phase==='go'){ const a=Math.max(0,st.timer/flashFrames); ctx.globalAlpha=0.9*a; ctx.fillStyle=C.flash; ctx.fillRect(0,0,canvas.width,canvas.height); ctx.globalAlpha=1; }
+    drawSeps();
+    for(let y=0;y<FH;y+=2){ px(0,y,COL.c1,0.05); px(FW-1,y,COL.c2,0.05); }
+    const fx=Math.round(st.front), glow=st.phase==='result'?(0.5+0.5*Math.sin(st.t*0.5)):0.7;
+    for(let y=0;y<FH;y++){ px(fx,y,st.winner===1?COL.c1:(st.winner===2?COL.c2:'#cfd0e6'),glow); px(fx-1,y,'#fff',0.15); px(fx+1,y,'#fff',0.15); }
+    for(let x=0;x<fx;x++)for(let y=0;y<FH;y+=6) px(x,y,COL.c1,0.08);
+    for(let x=fx+1;x<FW;x++)for(let y=3;y<FH;y+=6) px(x,y,COL.c2,0.08);
+    if(st.fault){ for(let y=0;y<FH;y+=3) px(st.fault===1?2:FW-3,y,C.bad,0.6); }
+    for(const k of st.sparks) px(k.x,k.y,k.c,Math.max(0,k.life/16)); }
+  function finish(w){ gameOver(w===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE', w===1?COL.c1:COL.c2, 'Front poussé à fond. <b>Rejouer ?</b>'); }
+  function hud(){ const u=FW/(REACH*2);
+    const h1=Math.max(0,Math.min(REACH,Math.round((st.front-FW/2)/u))), h2=Math.max(0,Math.min(REACH,Math.round((FW/2-st.front)/u)));
+    return '<span class="p1"><span class="lab">J1</span> <b>'+h1+'</b></span><span style="color:#6b6b85">VS</span><span class="p2"><span class="lab">J2</span> <b>'+h2+'</b></span>'; }
+  function attract(){ clearBG(); drawSeps(); px(FW/2,FH/2,'#cfd0e6',0.7); }
+  return { label:'RÉFLEXE', tag:'réflexe · 1 bouton/joueur',
+    help:'Le champ passe au <b>rouge</b> puis <b>flashe blanc</b> après un délai aléatoire. Le <b>premier à appuyer</b> après le flash '
+      +'pousse la <b>ligne de front</b> vers l\'adversaire. Appuyer <b>avant</b> le flash = faux départ puni. Front poussé à fond = victoire.<br><br>'
+      +'<span class="k1">J1</span> <kbd>F</kbd>/<kbd>Espace</kbd> &nbsp;·&nbsp; <span class="k2">J2</span> <kbd>J</kbd>/<kbd>Entrée</kbd>',
+    init, update, draw, press, hud, attract };
+})();
+
+/* ============================================================================
+   MENU / catalogue
+   ==========================================================================*/
+const GAMES=[Lumiere, Stacker, Pong, Tron, Puiss, Reflexe];
+const cards=document.getElementById('cards');
+GAMES.forEach((g,i)=>{ const c=document.createElement('div'); c.className='card';
+  c.innerHTML='<div class="n">JEU 0'+(i+1)+'</div><div class="t">'+g.label+'</div>'
+    +'<div class="d">'+(g.tag||'')+'</div><span class="tag">jouer →</span>';
+  c.onclick=()=>openIntro(g); cards.appendChild(c); });
+
+toMenu();
+loop();
+</script>
+</body>
+</html>

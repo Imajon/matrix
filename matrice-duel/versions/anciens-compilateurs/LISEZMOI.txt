@@ -1,0 +1,16 @@
+Anciens compilateurs (avant le 2026-09-11), remplaces par les deux menus :
+
+    compiler-JEU-SIMPLE.bat   -> jeu + pad + 4 matrices   (menu de jeux)
+    compiler-JEU-ENIGME.bat   -> jeu + pad + 4 enigmes    (Protocole H)
+
+Ils faisaient la meme chose, un fichier par carte, sans menu ni garde-fou :
+    compiler-jeu-duel.bat        le mur, sans choix de mode
+    compiler-jeu-duel-jeux.bat   le mur en PROTOCOLE_H=0
+    compiler-4-matrices.bat      les satellites, SANS passer le MATRIX_INDEX
+                                 (piege : les 4 cartes recevaient le meme
+                                 binaire, donc le meme bouton)
+    compiler-pad.bat             la manette
+    compiler-protocole-h.bat     1re version du menu Protocole H
+
+compiler.bat (le moteur commun) est reste a la racine : les deux menus
+l'appellent. Conserves ici pour memoire, plus maintenus.

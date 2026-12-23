@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="fr"><meta charset="utf-8">
+<title>ENIGME 4x64 — proto v2</title>
+<style>
+  body{margin:0;background:#050505;color:#8a857a;font:13px/1.5 system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;padding:24px 12px}
+  h1{font-weight:300;letter-spacing:.3em;font-size:14px;margin:0 0 18px;color:#cfc8b4}
+  #row{display:flex;gap:14px;flex-wrap:wrap;justify-content:center}
+  .p{text-align:center}
+  canvas{background:#000;border:1px solid #1a1a1a;cursor:crosshair;display:block}
+  .p b{display:block;margin-top:6px;letter-spacing:.2em;font-size:10px;font-weight:400;color:#cfc8b4}
+  .p small{display:block;font-size:10px;letter-spacing:.1em}
+  #help{margin-top:18px;max-width:920px;text-align:center;font-size:12px}
+  button{background:none;border:1px solid #333;color:#8a857a;padding:4px 12px;margin:0 4px;cursor:pointer}
+</style>
+<h1>ENIGME · 4 MATRICES</h1>
+<div id="row"></div>
+<div id="help">
+<b>Souris sur une matrice = le capteur</b> (rotule : x/y · sonar : hauteur de la souris = distance).
+<b>Clic</b> = passage du badge en main (boutons A–F ou touches a–f ; ⚠ H = indice). <b>CARRÉ : 4 badges différents</b> alignent les 4 carrés (le même badge deux fois ne compte pas) ; sur TRON, chaque clic compte un chiffre.
+<b>Clic droit</b> (ou touche H sur la borne survolée) = badge maintenu = <b>demande d'indice</b> (3 niveaux).<br>
+Chaque borne résolue donne un chiffre ; la 4ᵉ est la serrure qui attend les trois.<br><br>
+<button onclick="newRound()">nouvelle partie</button>
+<button onclick="cheat()">tout résoudre (test finale)</button></div>
+<script>
+const W=64, PITCH=4, N=4, FPS=50, DT=1/FPS;
+const IV=[235,226,205], TE=[70,200,215], GO=[255,190,90], RO=[205,75,90];
+const SERIF='Georgia, "Times New Roman", serif';
+const HOLD=1.2, REVEAL=4, IDLE_OUT=120;
+const rnd=(a,b)=>a+Math.random()*(b-a), clamp=(v,a=0,b=255)=>v<a?a:v>b?b:v;
+const pick=a=>a[(Math.random()*a.length)|0];
+
+// ── typo : serif italique/romaine rastérisée en 64x64 (alpha = brillance) ─
+const _c=document.createElement('canvas'); _c.width=_c.height=W;
+const _x=_c.getContext('2d',{willReadFrequently:true}), cache={};
+function raster(str,size,italic,base,xc=32){
+  const k=[str,size,italic,base,xc].join('|'); if(cache[k]) return cache[k];
+  _x.clearRect(0,0,W,W); _x.font=`${italic?'italic ':''}${size}px ${SERIF}`;
+  _x.textAlign='center'; _x.fillStyle='#fff'; _x.fillText(str,xc,base);
+  const d=_x.getImageData(0,0,W,W).data, a=new Float32Array(W*W);
+  for(let i=0;i<W*W;i++) a[i]=d[i*4+3]/255; return cache[k]=a; }
+function blit(out,a,c,k){ for(let i=0;i<W*W;i++) if(a[i]>.06){ const v=a[i]*k;
+  out[i*3]+=c[0]*v; out[i*3+1]+=c[1]*v; out[i*3+2]+=c[2]*v; } }
+function lines(out,ls,c,k,y0=40){ ls.forEach((s,i)=>blit(out,raster(s,9,true,y0+i*9),c,k)); }
+
+// ── primitives ────────────────────────────────────────────────────────────
+function add(buf,x,y,c,a){ x=Math.round(x); y=Math.round(y);
+  if(x<0||y<0||x>=W||y>=W) return; const i=(y*W+x)*3;
+  buf[i]+=c[0]*a; buf[i+1]+=c[1]*a; buf[i+2]+=c[2]*a; }
+function perim(h,d){ const s=2*h; d=((d%(4*s))+4*s)%(4*s); const side=(d/s)|0,u=d%s;
+  return [[32-h+u,32-h],[32+h,32-h+u],[32+h-u,32+h],[32-h,32+h-u]][side]; }
+function rot(q,f){ const c=Math.cos(f),s=Math.sin(f),x=q[0]-32,y=q[1]-32; return [32+x*c-y*s,32+x*s+y*c]; }
+function frame(buf,f,c,a){ const n=Math.round(4*62*f); for(let d=0;d<n;d++){ const p=perim(31,d); add(buf,p[0],p[1],c,a); } }
+const hx=[...Array(W)].map((_,x)=>{ const s=Math.sin(x*12.9898)*43758.5453; return (s-Math.floor(s))*2-1; });
+
+// ── ambiances (= la vidéo d'attente de chaque borne) ──────────────────────
+const MOTIFS=[
+ { name:"CARRE", decay:.80,
+   init(p){ p.hs=[10,16,22,28].map((h,i)=>({h,d:rnd(0,8*h),v:(i%2?-1:1)*(.45+i*.05)*2.4})); },
+   step(p){ for(const o of p.hs){ o.d+=o.v; for(let k=0;k<3;k++){ const q=perim(o.h,o.d-k*o.v*.5);
+       add(p.buf,q[0],q[1],k?TE:IV,k?.5:.9);} } } },
+ { name:"PLUIE", decay:.88,
+   init(p){ p.cols=[]; for(let x=1;x<W;x+=3) p.cols.push({x,y:rnd(-64,0),v:rnd(.5,1.4)}); },
+   step(p){ for(const c of p.cols){ c.y+=c.v; if(c.y>W+6){c.y=rnd(-30,-2);c.v=rnd(.5,1.4);}
+       add(p.buf,c.x,c.y,IV,.9); add(p.buf,c.x,c.y-1,TE,.5); } } },
+ { name:"BALAYAGE", decay:.90,
+   init(p){ p.hy=rnd(0,64); p.vx=rnd(0,64); p.hd=1; p.vd=1; },
+   step(p){ p.hy+=.55*p.hd; p.vx+=.8*p.vd; if(p.hy<0||p.hy>63)p.hd*=-1; if(p.vx<0||p.vx>63)p.vd*=-1;
+     for(let i=0;i<W;i++){ add(p.buf,i,p.hy,TE,.22); add(p.buf,p.vx,i,IV,.22); }
+     add(p.buf,p.vx,p.hy,IV,1.2); } },
+ { name:"TRON", decay:.975,
+   init(p){ p.cy=[0,1].map(i=>({x:rnd(8,56)|0,y:rnd(8,56)|0,dx:1,dy:0,c:i})); },
+   step(p){ for(const c of p.cy){ c.x+=c.dx; c.y+=c.dy;
+       if(c.x<2||c.x>61||c.y<2||c.y>61||((c.x%8==0||c.y%8==0)&&Math.random()<.12)){
+         c.x=clamp(c.x,2,61); c.y=clamp(c.y,2,61);
+         if(c.dx){c.dx=0;c.dy=(c.y<32?1:-1)*(Math.random()<.5?-1:1);} else {c.dy=0;c.dx=(c.x<32?1:-1)*(Math.random()<.5?-1:1);} }
+       add(p.buf,c.x,c.y,c.c?TE:IV,1); } } },
+];
+
+// ── énigmes : le visuel EST l'énigme ──────────────────────────────────────
+//  err = distance à la cible ; tol = tolérance ; draw() = rendu en jeu ; gauge = indice niveau 2
+const PZ=[
+ { sensor:"BADGE · 4 badges différents", own:true, keep:false,
+   init(p){ p.al=[]; p.k=[0,0,0,0]; p.lastAl=performance.now(); p.shk=0; p.fin=0; },
+   err(p){ return 9; },
+   hints:()=>[["l'ordre naît","du nombre"],["un badge,","une seule fois"],["quatre badges","differents"]],
+   badge(p,uid){ const now=performance.now();
+     if(p.al.includes(uid)){ p.shk=now; emit('fail',0,uid); return; }   // meme badge : rien ne s'aligne
+     p.al.push(uid); p.lastAl=now; },
+   step(p){ const now=performance.now();
+     if(p.al.length && now-p.lastAl>15000){ p.al.shift(); p.lastAl=now; }   // l'alignement se défait si on tarde
+     for(let k=0;k<4;k++) p.k[k]+=((k<p.al.length?1:0)-p.k[k])*.06;
+     if(p.al.length>=4 && p.k[3]>.98){ p.fin+=DT; if(p.fin>1) p.win=true; } else p.fin=0; },
+   draw(p,out,t){ const now=performance.now(), sh=Math.max(0,1-(now-p.shk)/600);
+     for(let k=0;k<4;k++){ const m=p.k[k], hb=7+6.2*k;
+       const h=hb*(1+(1-m)*.3*Math.sin(k*2+t*.4)), f=(1-m)*(Math.sin(t*.35*(k+1)+k)*1.1+(k+1)*.4)+Math.sin(now*.07+k)*.09*sh;
+       const a=.3+.7*m;
+       for(let d=0;d<8*h;d+=.6){ const q=rot(perim(h,d),f); add(out,q[0],q[1],IV,.8*a); }
+       const u=((t*.1)+(1-m)*k*.23)%1;
+       for(let j=0;j<4;j++){ const q=rot(perim(h,u*8*h-j*1.2),f); add(out,q[0],q[1],j?TE:IV,j?.5:1.1); } }
+     if(sh>0) frame(out,1,RO,.5*sh); } },
+ { sensor:"SONAR · ultrason (distance)", tol:.025, keep:true,
+   init(p){ p.dt=rnd(.2,.8); p.mask=raster(String(CODE[1]),50,false,50); },
+   err(p){ return Math.abs(dist(p)-p.dt); },
+   hints:()=>[["tout tombe,","sauf juste","a distance"],null,null],
+   step(p){},
+   draw(p,out,t){ const fl=dist(p)-p.dt;
+     for(let x=0;x<W;x++){ const off=fl*hx[x]*(70+25*Math.sin(t*1.7+x));
+       for(let y=0;y<W;y++) if(p.mask[y*W+x]>.4){ const yy=(((y+off)%W)+W)%W;
+         add(out,x,yy,IV,.95*p.mask[y*W+x]); add(out,x,yy-1,TE,.35); } } } },
+ { sensor:"SONAR · ultrason (distance)", tol:.018, keep:false, decay:.993,
+   init(p){ p.dt=pick([.25,.5,.75]); p.T=0; },
+   err(p){ return Math.abs(dist(p)-p.dt); },
+   hints:()=>[["deux rythmes","s'accordent"],null,null],
+   step(p){ const r=1+2*dist(p);
+     for(let s=0;s<4;s++){ p.T+=DT/4; p.hx=32+28*Math.sin(3.2*p.T); p.hy=32+28*Math.sin(3.2*r*p.T+.785);
+       add(p.buf,p.hx,p.hy,IV,1); add(p.buf,p.hx,p.hy,TE,.4); } },
+   draw(p,out,t){ if(p.hx==null) return;
+     for(let i=0;i<W;i++){ add(out,i,p.hy,TE,.13); add(out,p.hx,i,TE,.13); }
+     for(let a=0;a<2;a++)for(let b=0;b<2;b++) add(out,p.hx+a,p.hy+b,IV,1.2); } },
+ { sensor:"BADGE · comptage des passages", tol:0, keep:true,
+   init(p){ p.idx=0; p.taps=0; p.lastTap=0; p.failT=0; },
+   err(p){ return 9; },
+   hints:()=>[["trois sceaux","ailleurs"],["lis les trois","autres bornes"],["1er chiffre",String(CODE[0])]],
+   step(p){ const now=performance.now();
+     if(p.taps>0 && now-p.lastTap>2600){ const ok=p.taps===CODE[p.idx]; p.taps=0;
+       if(ok){ if(++p.idx>=3) p.win=true; } else { p.idx=0; p.failT=now; emit('fail',3,CUR); } } },
+   draw(p,out,t){ const now=performance.now();
+     for(let k=0;k<3;k++){ const on=p.idx>k, cur=p.idx===k;
+       const c=on?GO:cur?TE:IV, a=on?.9:cur?.45+.35*Math.sin(t*4):.2;
+       for(let x=0;x<12;x++) add(out,9+k*17+x,6,c,a); }
+     if(p.taps>0) blit(out,raster(String(p.taps),36,false,46),IV,.9);
+     const f=1-(now-p.failT)/900; if(p.failT&&f>0) frame(out,1,RO,.6*f); } },
+];
+let CODE=[0,0,0];
+const dist=p=>clamp((p.sy+1)/2,0,1);
+
+// ── une borne ─────────────────────────────────────────────────────────────
+class Panel{
+  constructor(i){ this.i=i; this.m=MOTIFS[i]; this.z=PZ[i];
+    this.cv=document.createElement('canvas'); this.cv.width=this.cv.height=W*PITCH; this.cx=this.cv.getContext('2d');
+    this.cv.onclick=()=>this.badge(CUR);
+    this.cv.oncontextmenu=e=>{ e.preventDefault(); this.hint(); };
+    this.cv.onmouseenter=()=>hover=this;
+    this.cv.onmousemove=e=>{ const r=this.cv.getBoundingClientRect();
+      this.sx=((e.clientX-r.left)/r.width)*2-1; this.sy=((e.clientY-r.top)/r.height)*2-1; this.act=performance.now(); };
+    const d=document.createElement('div'); d.className='p'; d.append(this.cv);
+    d.insertAdjacentHTML('beforeend',`<b>${this.m.name}</b><small>${this.z.sensor}</small>`); row.append(d);
+    this.buf=new Float32Array(W*W*3); this.m.init(this); }
+  setup(){ this.st='idle'; this.amp=.8; this.hold=0; this.lvl=0; this.hintT=0; this.nh=0; this.solvedAt=0;
+    this.sx=this.sy=0; this.act=performance.now(); this.hx=null; this.win=false; this.buf.fill(0);
+    this.z.init(this); this.locked=false; }
+  badge(uid){ const now=performance.now(), z=this.z;
+    if(this.st==='idle'){ this.st='play'; this.act=now; this.hold=0; this.buf.fill(0); emit('badge',this.i,uid); if(z.badge) z.badge(this,uid); return; }
+    if(this.st!=='play') return;
+    this.act=now; emit('badge',this.i,uid);
+    if(z.badge) z.badge(this,uid);
+    else if(this.i===3 && now-this.lastTap>250){ if(this.taps<9) this.taps++; this.lastTap=now; } }
+  hint(){ if(this.st!=='play'||this.lvl>=3) return; this.lvl++; this.nh++; this.hintT=performance.now(); emit('hint',this.i,CUR); }
+  solve(){ if(this.st!=='solved') emit('solved',this.i,(this.al&&this.al[0])||CUR,{uids:this.al||[]}); this.st='solved'; this.solvedAt=performance.now(); this.locked=true; }
+  step(now){
+    const z=this.z, m=this.m, dec=(this.st==='play'&&z.decay)?z.decay:m.decay;
+    for(let i=0;i<this.buf.length;i++) this.buf[i]*=dec;
+    if(this.st!=='play'||z.keep) m.step(this);
+    if(this.st==='play'){
+      z.step(this);
+      if(z.own){ if(this.win) this.solve(); }
+      else { const tol=z.tol*(this.lvl>=3?1.8:1);
+        this.hold = z.err(this)<tol ? this.hold+DT : Math.max(0,this.hold-2*DT);
+        if(this.hold>=HOLD) this.solve(); }
+      if(now-this.act>IDLE_OUT*1000) this.setup();
+    }
+    const tgt=this.st==='idle'?.8:this.st==='play'?(z.keep?.3:1):.5; this.amp+=(tgt-this.amp)*.08;
+  }
+  draw(now,fin){
+    const out=new Float32Array(W*W*3), B=this.buf, a=this.amp, z=this.z, t=now/1000;
+    for(let i=0;i<out.length;i++) out[i]=B[i]*a;
+    if(this.st==='play'){
+      z.draw(this,out,t);
+      if(!z.own && this.hold>0) frame(out,this.hold/HOLD,GO,.55);
+      const hl=this.lvl;
+      if(hl>=1 && now-this.hintT<4500){ const f=Math.min(1,(4500-(now-this.hintT))/700);
+        const h=z.hints()[hl-1]||z.hints()[0]; lines(out,h,IV,.9*f,this.i===3?40:46); }
+      if(hl>=2 && this.i===0) for(let k=0;k<4;k++) for(let x=0;x<4;x++) for(let y=0;y<2;y++) add(out,48+k*4+x,4+y,k<this.al.length?GO:IV,k<this.al.length?.9:.25);
+      else if(hl>=2 && !z.own) this.gauge(out);
+      for(let k=0;k<this.nh;k++) for(let d=0;d<2;d++) add(out,3+k*4+d,61,RO,.6);   // indices pris
+    }
+    if(this.st==='solved'){ const age=now-this.solvedAt, dg=String(CODE[this.i]);
+      frame(out,Math.min(1,age/500),GO,.55+.25*Math.sin(t*2));
+      if(this.i<3){
+        if(age<REVEAL*1000){ const f=Math.min(1,age/900)*Math.min(1,(REVEAL*1000-age)/700);
+          blit(out,raster(dg,44,false,48),GO,f); }
+        blit(out,raster(dg,13,true,60,55),GO,.6*Math.min(1,Math.max(0,(age-REVEAL*1000+600)/600))); } }
+    if(fin){ const gx=fin.x-this.i*W;
+      for(let y=0;y<W;y++)for(let x=0;x<W;x++){ const d=x-gx, g=d<=0?Math.exp(d/14):Math.exp(-d*d/6);
+        const v=g*(d<=0?.45:1)*(1-fin.k); if(v>.01){ const o=(y*W+x)*3; out[o]+=GO[0]*v; out[o+1]+=GO[1]*v; out[o+2]+=GO[2]*v; } } }
+    else if(this.st==='idle'||this.st==='solved'){
+      const wx=((now/18)%(N*W+120))-60-this.i*W;
+      for(let y=0;y<W;y++)for(let x=0;x<W;x++){ const d=(x-wx)/16, g=1+1.4*Math.exp(-d*d);
+        const o=(y*W+x)*3; out[o]*=g; out[o+1]*=g; out[o+2]*=g; } }
+    const cx=this.cx; cx.fillStyle='#000'; cx.fillRect(0,0,W*PITCH,W*PITCH);
+    for(let y=0;y<W;y++)for(let x=0;x<W;x++){ const o=(y*W+x)*3, r=out[o],g=out[o+1],b=out[o+2];
+      if(r+g+b<6) continue; cx.fillStyle=`rgb(${clamp(r)|0},${clamp(g)|0},${clamp(b)|0})`;
+      cx.fillRect(x*PITCH,y*PITCH,PITCH-1,PITCH-1); }
+  }
+  gauge(out){ const z=this.z;
+    if(0){}
+    else { for(let y=6;y<=58;y++) add(out,61,y,IV,.25);
+      const ty=6+this.dt*52, cy=6+dist(this)*52;
+      for(let k=-2;k<=2;k++) add(out,61+k,Math.round(ty),GO,.9); add(out,60,cy,TE,1); add(out,62,cy,TE,1); } }
+}
+const row=document.getElementById('row');
+const P=[...Array(N)].map((_,i)=>new Panel(i));
+let hover=null, finT=0;
+const API=location.protocol.startsWith('http')?location.origin:'http://localhost:8080';
+const BADGES=['04:A1:7C:22:5B:80','04:B3:19:5E:C2:11','04:C8:F0:3A:77:9D','04:D2:44:91:0E:63','04:E7:6B:08:AA:34','04:F1:0D:C3:18:F5'];
+let CUR=BADGES[0];
+function emit(type,borne,uid,extra={}){ fetch(API+'/api/event',{method:'POST',headers:{'Content-Type':'application/json'},
+  body:JSON.stringify({type,borne,uid,...extra})}).catch(()=>{}); }
+const bar=document.createElement('div'); bar.style.cssText='margin:0 0 16px;display:flex;gap:6px;align-items:center;font-size:11px;letter-spacing:.1em';
+bar.innerHTML='badge en main :'; BADGES.forEach((u,i)=>{ const b=document.createElement('button'); b.textContent='ABCDEF'[i]; b.title=u;
+  b.onclick=()=>{ CUR=u; bar.querySelectorAll('button').forEach(x=>x.style.color=''); b.style.color='#ffbe5a'; }; if(!i) b.style.color='#ffbe5a'; bar.append(b); });
+row.before(bar);
+addEventListener('keydown',e=>{ const i='abcdef'.indexOf(e.key.toLowerCase()); if(i>=0&&e.key.length===1) bar.querySelectorAll('button')[i].click(); });
+function newRound(){ CODE=[1,2,3].map(()=>1+((Math.random()*9)|0)); finT=0; P.forEach(p=>p.setup()); }
+function cheat(){ P.forEach(p=>p.solve()); }
+newRound();
+addEventListener('keydown',e=>{ if(e.key==='h'||e.key==='H') hover&&hover.hint(); });
+
+// ── boucle (pas fixe 50 Hz) + finale commune ──────────────────────────────
+let acc=0,last=performance.now();
+function loop(now){
+  acc+=now-last; last=now; if(acc>200)acc=200;
+  while(acc>=1000/FPS){ acc-=1000/FPS; P.forEach(p=>p.step(now)); }
+  if(!finT && P.every(p=>p.st==='solved' && now-p.solvedAt>(p.i<3?REVEAL*1000:1500))) finT=now;
+  let fin=null;
+  if(finT){ const e=now-finT, sw=1700, fd=1400;
+    fin={x:Math.min(e/sw,1)*(N*W+40)-10,k:e<sw?0:Math.min(1,(e-sw)/fd)};
+    if(e>sw+fd){ emit('finale',3,CUR); newRound(); fin=null; } }
+  P.forEach(p=>p.draw(now,fin));
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>

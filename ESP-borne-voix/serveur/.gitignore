@@ -1,0 +1,9 @@
+.venv/
+cle.txt
+clef.txt
+token.txt
+audio/
+essai.py
+runner.err
+__pycache__/
+*.so

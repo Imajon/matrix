@@ -1,0 +1,17 @@
+[Unit]
+Description=Borne voix (serveur matrice + pad)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=fablab
+WorkingDirectory=/home/fablab/borne-voix
+ExecStart=/bin/sh /home/fablab/borne-voix/lancer-serveur.sh
+Restart=always
+RestartSec=5
+# Journal : tail -f /home/fablab/borne-voix/serveur.log   (ou : journalctl -u borne-voix -f)
+StandardOutput=append:/home/fablab/borne-voix/serveur.log
+StandardError=append:/home/fablab/borne-voix/serveur.log
+
+[Install]
+WantedBy=multi-user.target

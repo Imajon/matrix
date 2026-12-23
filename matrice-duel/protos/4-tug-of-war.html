@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Matrice Duel — Tir à la corde</title>
+<style>
+  :root{--bg:#0a0a0f;--panel:#12121c;--accent:#39d353;--text:#e6e6f0;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:0;text-transform:uppercase;font-weight:600;}
+  #hud{display:flex;gap:30px;font-variant-numeric:tabular-nums;font-size:13px;align-items:center;}
+  #hud .lab{color:#8a8aa0;} #hud .p1 b{color:#39d353;} #hud .p2 b{color:#38d0ff;}
+  #hud b{font-size:19px;font-weight:800;}
+  #stage{position:relative;border-radius:14px;background:var(--panel);
+    padding:10px;box-shadow:0 10px 40px rgba(0,0,0,.6),inset 0 0 0 1px #222;max-width:96vw;}
+  canvas{display:block;border-radius:6px;background:#050508;image-rendering:pixelated;width:100%;height:auto;}
+  #overlay{position:absolute;inset:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;background:rgba(5,5,8,.9);
+    border-radius:6px;text-align:center;padding:20px;}
+  #overlay.hidden{display:none;}
+  #overlay p{margin:0;max-width:560px;line-height:1.6;color:#b7b7c9;font-size:13px;}
+  .big{font-size:24px;color:var(--text);letter-spacing:1px;}
+  button{background:var(--accent);color:#04120a;border:0;padding:11px 26px;
+    border-radius:99px;font-size:15px;font-weight:700;cursor:pointer;letter-spacing:.5px;}
+  button:active{transform:scale(.96);}
+  kbd{background:#1c1c28;border:1px solid #333;border-radius:5px;padding:1px 7px;font-size:12px;color:#cfcfe0;}
+  #hint{font-size:12px;color:#55556a;} .k1{color:#39d353;font-weight:700;} .k2{color:#38d0ff;font-weight:700;}
+  a.back{position:fixed;top:12px;left:14px;color:#55556a;font-size:12px;text-decoration:none;}
+</style>
+</head>
+<body>
+  <a class="back" href="index.html">← protos</a>
+  <h1>Matrice&nbsp;Duel — Tir à la corde</h1>
+  <div id="hud">
+    <span class="p1"><span class="lab">J1 chauffe</span> <b id="h1">0</b><span class="lab">%</span></span>
+    <span style="color:#6b6b85;letter-spacing:2px">VS</span>
+    <span class="p2"><b id="h2">0</b><span class="lab">% chauffe J2</span></span>
+  </div>
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <div class="big">TIR À LA CORDE</div>
+      <p>Un nœud lumineux au centre. Chaque appui le <b>tire d'un cran vers toi</b>.
+      Mais marteler trop vite <b>chauffe ta jauge</b> : au rouge, tes appuis
+      <b>s'inversent</b> et poussent le nœud vers l'autre ! Trouve le bon <b>rythme</b>.
+      Amène le nœud jusqu'à <b>ton bord</b> pour gagner.<br><br>
+      <span class="k1">J1</span> : <kbd>F</kbd>/<kbd>Espace</kbd> tirer &nbsp;·&nbsp;
+      <span class="k2">J2</span> : <kbd>J</kbd>/<kbd>Entrée</kbd> tirer</p>
+      <button id="startBtn">Commencer</button>
+      <div id="hint">Échap pour rejouer</div>
+    </div>
+  </div>
+<script>
+/* MATRICE DUEL — TIR À LA CORDE (192×64, 1 bouton/joueur)
+   Appui = tire le nœud vers soi. Chauffe monte avec la cadence ;
+   surchauffe -> effet inversé. Logique pixels/grille -> ESP32/FastLED. */
+const PANEL=64,PANELS=3,FW=PANEL*PANELS,FH=PANEL,S=5;
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+canvas.width=FW*S;canvas.height=FH*S;
+const CFG={ pull:3.2, WIN_L:6, WIN_R:FW-6, heatPerPress:11, heatCool:0.55, overheat:100, ropeSeg:16 };
+function hsv(h,s,v){h=(h%256+256)%256;s/=255;v/=255;const c=v*s,hp=h/256*6,x=c*(1-Math.abs(hp%2-1)),m=v-c;
+  let r,g,b;if(hp<1)[r,g,b]=[c,x,0];else if(hp<2)[r,g,b]=[x,c,0];else if(hp<3)[r,g,b]=[0,c,x];
+  else if(hp<4)[r,g,b]=[0,x,c];else if(hp<5)[r,g,b]=[x,0,c];else[r,g,b]=[c,0,x];
+  const to=n=>('0'+Math.round((n+m)*255).toString(16)).slice(-2);return'#'+to(r)+to(g)+to(b);}
+const COL={bg:'#050508',sep:'#0c0c14',c1:'#39d353',c2:'#38d0ff',rope:'#8a6a3a',knot:'#ffffff',hot:'#ff4d5e',cool:'#2a2a3a'};
+let running=false,raf=null,state=null;
+function newState(){return{ knot:FW/2, vel:0, h1:0, h2:0, t:0, over:false, sparks:[], flash1:0, flash2:0 };}
+
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+  if(k==='escape'){endGame(0,true);return;}
+  if(k===' '||k==='enter')e.preventDefault();
+  if(!running){if(k===' '||k==='enter'||k==='f'||k==='j')start();return;}
+  if(e.repeat)return;
+  if(k==='f'||k===' ')pull(1); if(k==='j'||k==='enter')pull(2);
+});
+function pull(who){ const st=state;
+  const over = who===1 ? st.h1>=CFG.overheat : st.h2>=CFG.overheat;
+  let dir = who===1 ? -1 : 1;           // vers soi
+  if(over) dir=-dir;                    // surchauffe : inversé
+  st.knot += dir*CFG.pull; st.vel += dir*0.8;
+  if(who===1){ st.h1=Math.min(CFG.overheat,st.h1+CFG.heatPerPress); st.flash1=6; }
+  else { st.h2=Math.min(CFG.overheat,st.h2+CFG.heatPerPress); st.flash2=6; }
+  const c=who===1?COL.c1:COL.c2;
+  for(let i=0;i<6;i++)st.sparks.push({x:st.knot,y:FH/2+(Math.random()-.5)*10,vx:dir*Math.random()*2,vy:(Math.random()-.5)*1.5,life:12,c:over?COL.hot:c});
+}
+function update(){ const st=state; st.t++;
+  st.h1=Math.max(0,st.h1-CFG.heatCool); st.h2=Math.max(0,st.h2-CFG.heatCool);
+  if(st.flash1>0)st.flash1--; if(st.flash2>0)st.flash2--;
+  st.vel*=0.86; st.knot+=st.vel*0.0; // vel juste pour le tremblement visuel
+  st.knot=Math.max(2,Math.min(FW-2,st.knot));
+  if(st.knot<=CFG.WIN_L)endGame(1); else if(st.knot>=CFG.WIN_R)endGame(2);
+  for(const k of st.sparks){k.x+=k.vx;k.y+=k.vy;k.vy+=0.04;k.life--;}
+  st.sparks=st.sparks.filter(k=>k.life>0);
+}
+function px(x,y,col,a=1){ctx.globalAlpha=a;ctx.fillStyle=col;ctx.fillRect(Math.round(x)*S,Math.round(y)*S,S-1,S-1);}
+function draw(){ const st=state; ctx.globalAlpha=1;ctx.fillStyle=COL.bg;ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle=COL.sep;for(let i=1;i<PANELS;i++)ctx.fillRect(i*PANEL*S-1,0,2,canvas.height);
+  // zones de victoire
+  for(let y=0;y<FH;y++){ for(let x=0;x<CFG.WIN_L;x++)px(x,y,COL.c1,0.12); for(let x=CFG.WIN_R;x<FW;x++)px(x,y,COL.c2,0.12); }
+  px(CFG.WIN_L,0+0,COL.c1,0); // guard
+  for(let y=0;y<FH;y+=2){ px(CFG.WIN_L,y,COL.c1,0.5); px(CFG.WIN_R,y,COL.c2,0.5); }
+  // ligne médiane repère
+  for(let y=0;y<FH;y+=4) px(FW/2,y,'#141422',1);
+  // la corde
+  const my=FH/2, wob=Math.sin(st.t*0.4)*0.6;
+  for(let x=2;x<FW-2;x++){ const near=1-Math.min(1,Math.abs(x-st.knot)/40);
+    px(x, my+Math.sin(x*0.3+st.t*0.2)*0.6*(1-near), COL.rope, 0.4+0.3*near); }
+  // le nœud
+  const kx=Math.round(st.knot);
+  for(let dy=-4;dy<=4;dy++)for(let dx=-2;dx<=2;dx++){ const a=1-(Math.abs(dx)+Math.abs(dy))/8;
+    px(kx+dx,my+dy,COL.knot,Math.max(0,a)); }
+  for(let dy=-2;dy<=2;dy++)px(kx,my+dy,st.knot<FW/2?COL.c1:COL.c2,0.6);
+  for(const k of st.sparks) px(k.x,k.y,k.c,Math.max(0,k.life/12));
+  // jauges de chauffe (haut)
+  drawHeat(2, st.h1, COL.c1, st.flash1, false); drawHeat(FW-2, st.h2, COL.c2, st.flash2, true);
+}
+function drawHeat(x0,h,c,flash,right){ const w=40, pct=h/CFG.overheat;
+  for(let i=0;i<w;i++){ const on=i<pct*w, hot=pct>=1; const xx=right?x0-i:x0+i;
+    px(xx,1, on?(hot?COL.hot:c):COL.cool, on?1:0.4); }
+  if(h>=CFG.overheat){ for(let i=0;i<w;i+=2){const xx=right?x0-i:x0+i; px(xx,1,COL.hot,0.4+0.4*Math.sin(state.t*0.6));} }
+}
+function loop(){if(!running)return;update();draw();syncHud();raf=requestAnimationFrame(loop);}
+function start(){state=newState();running=true;document.getElementById('overlay').classList.add('hidden');cancelAnimationFrame(raf);loop();}
+function endGame(w,manual=false){ if(state&&state.over&&!manual)return; if(state)state.over=true;
+  running=false;cancelAnimationFrame(raf);
+  const ov=document.getElementById('overlay'),t=ov.querySelector('.big'),p=ov.querySelector('p');
+  if(!manual){ t.textContent=w===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE'; t.style.color=w===1?'#39d353':'#38d0ff';
+    p.innerHTML='Nœud ramené à ton bord. <b>Rejouer ?</b>'; document.getElementById('startBtn').textContent='Rejouer';
+  }else{ t.textContent='TIR À LA CORDE'; t.style.color=''; document.getElementById('startBtn').textContent='Commencer'; }
+  ov.classList.remove('hidden');
+}
+function syncHud(){document.getElementById('h1').textContent=state?Math.round(state.h1):0;document.getElementById('h2').textContent=state?Math.round(state.h2):0;}
+document.getElementById('startBtn').addEventListener('click',start);
+state=newState();
+(function idle(){if(running)return;state.t++;
+  for(const k of state.sparks){k.x+=k.vx;k.y+=k.vy;k.life--;} state.sparks=state.sparks.filter(k=>k.life>0);
+  draw();requestAnimationFrame(idle);})();
+</script>
+</body>
+</html>

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Matrice Duel — v3</title>
+<style>
+  :root{--bg:#0a0a0f;--panel:#12121c;--accent:#39d353;--text:#e6e6f0;}
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+    font-family:"Segoe UI",system-ui,sans-serif;overflow:hidden;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:0;text-transform:uppercase;font-weight:600;}
+  #hud{display:flex;gap:30px;font-variant-numeric:tabular-nums;font-size:13px;align-items:center;}
+  #hud .lab{color:#8a8aa0;} #hud .p1 b{color:#39d353;} #hud .p2 b{color:#38d0ff;}
+  #hud b{font-size:19px;font-weight:800;}
+  #stage{position:relative;border-radius:14px;background:var(--panel);
+    padding:10px;box-shadow:0 10px 40px rgba(0,0,0,.6),inset 0 0 0 1px #222;max-width:96vw;}
+  canvas{display:block;border-radius:6px;background:#050508;image-rendering:pixelated;
+    width:100%;height:auto;}
+  #overlay{position:absolute;inset:10px;display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:14px;background:rgba(5,5,8,.9);
+    border-radius:6px;text-align:center;padding:20px;}
+  #overlay.hidden{display:none;}
+  #overlay p{margin:0;max-width:560px;line-height:1.6;color:#b7b7c9;font-size:13px;}
+  .big{font-size:24px;color:var(--text);letter-spacing:1px;}
+  button{background:var(--accent);color:#04120a;border:0;padding:11px 26px;
+    border-radius:99px;font-size:15px;font-weight:700;cursor:pointer;letter-spacing:.5px;}
+  button:active{transform:scale(.96);}
+  kbd{background:#1c1c28;border:1px solid #333;border-radius:5px;padding:1px 7px;font-size:12px;color:#cfcfe0;}
+  #hint{font-size:12px;color:#55556a;}
+  .k1{color:#39d353;font-weight:700;} .k2{color:#38d0ff;font-weight:700;}
+</style>
+</head>
+<body>
+  <h1>Matrice&nbsp;Duel — Stacker</h1>
+  <div id="hud">
+    <span class="p1"><span class="lab">J1 portée</span> <b id="h1">0</b><span class="lab">/20</span></span>
+    <span style="color:#6b6b85;letter-spacing:2px">VS</span>
+    <span class="p2"><span class="lab">J2 portée</span> <b id="h2">0</b><span class="lab">/20</span></span>
+  </div>
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay">
+      <div class="big">MATRICE DUEL — STACKER</div>
+      <p>Duel <b>dans la longueur</b> : J1 à gauche, J2 à droite, face à face sur les
+      <b>3 matrices du bas</b> (192×64). Comme au stacker, une <b>barre glisse</b>
+      (verticalement) : appuie pour la <b>poser</b> devant la précédente. Ce qui
+      dépasse en <b>hauteur</b> est coupé. Ta tour <b>avance vers le centre</b> à
+      chaque pose, et chaque barre <b>tire droit devant</b> sur toute sa hauteur :
+      <b>plus tu poses haut et aligné, plus tu érodes l'autre</b>.<br><br>
+      La pointe adverse rongée à zéro <b>recule</b>. <b>Atteins le centre (portée 20)</b>
+      ou <b>rase la tour d'en face</b> pour gagner.<br><br>
+      <span class="k1">J1</span> : <kbd>F</kbd> ou <kbd>Espace</kbd> poser &nbsp;·&nbsp;
+      <span class="k2">J2</span> : <kbd>J</kbd> ou <kbd>Entrée</kbd> poser</p>
+      <button id="startBtn">Commencer</button>
+      <div id="hint">Échap pour rejouer</div>
+    </div>
+  </div>
+
+<script>
+/* ============================================================
+   MATRICE DUEL — STACKER v3 (dans la LONGUEUR)
+   3 dalles 64×64 -> champ 192 × 64. J1 (gauche) et J2 (droite)
+   se font face. Chacun empile un "pont" de barres verticales qui
+   AVANCE vers le centre (mécanique stacker pivotée de 90°).
+   La HAUTEUR de chaque barre posée = nb de particules tirées
+   droit devant vers la pointe adverse, qui s'érode.
+   Logique pixels/grille -> portage ESP32/FastLED direct.
+   ============================================================ */
+
+const PANEL=64, PANELS=3;
+const FW=PANEL*PANELS, FH=PANEL;        // 192 × 64
+const S=5;
+const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
+canvas.width=FW*S; canvas.height=FH*S;
+
+const CFG={
+  COL_W:4, REACH:20,          // barres de 4 px de large ; 20 => pointe à x=80
+  START_H:24,
+  baseSpeed:0.9, speedStep:0.14, speedMax:3.2,
+  fireSpeed:2.8,
+  dmgDivisor:3, perfectBonus:3,
+  leafCount:26, leafLen:7, leafAlpha:0.26, leafSpeed:0.35,
+};
+function heightCap(col){ if(col>=CFG.REACH-1)return 8; if(col>=CFG.REACH-4)return 16; return CFG.START_H; }
+function moveSpeed(col){ return Math.min(CFG.speedMax, CFG.baseSpeed+col*CFG.speedStep); }
+// x du bord "avant" (face à l'adversaire) de la colonne col
+function frontX(side,col){ return side===1 ? (col+1)*CFG.COL_W : FW-(col+1)*CFG.COL_W; }
+function colX(side,col){ return side===1 ? col*CFG.COL_W : FW-(col+1)*CFG.COL_W; }  // bord gauche du dessin
+
+function hsv(h,s,v){ h=(h%256+256)%256; s/=255; v/=255; const c=v*s, hp=h/256*6, x=c*(1-Math.abs(hp%2-1)), m=v-c;
+  let r,g,b; if(hp<1)[r,g,b]=[c,x,0]; else if(hp<2)[r,g,b]=[x,c,0]; else if(hp<3)[r,g,b]=[0,c,x];
+  else if(hp<4)[r,g,b]=[0,x,c]; else if(hp<5)[r,g,b]=[x,0,c]; else [r,g,b]=[c,0,x];
+  const to=n=>('0'+Math.round((n+m)*255).toString(16)).slice(-2); return '#'+to(r)+to(g)+to(b); }
+const COL={ bg:'#050508', shot:'#fff2a8', erode:'#ff4d5e', core:'#ffffff', leaf:'#1e7a38', sep:'#0c0c14' };
+const HUE1=96, HUE2=150;
+
+let running=false, raf=null, state=null;
+const keys={};
+
+function makePlayer(side){ return { side, hueBase: side===1?HUE1:HUE2,
+  stack:[], slider:null, over:false, won:false, hueShift:0 }; }
+function spawnSlider(pl){
+  const col=pl.stack.length;
+  if(col>=CFG.REACH){ pl.won=true; return; }
+  const prev=pl.stack[col-1];
+  const h=Math.min( prev?prev.h:CFG.START_H , heightCap(col) );
+  pl.slider={ y:0, h, dir:1, speed:moveSpeed(col) };
+}
+function newState(){ const st={ p1:makePlayer(1), p2:makePlayer(2),
+  shots:[], sparks:[], falls:[], leaves:[], t:0, over:false };
+  spawnSlider(st.p1); spawnSlider(st.p2); seedLeaves(st); return st; }
+function seedLeaves(st){ st.leaves=[]; for(let i=0;i<CFG.leafCount;i++) st.leaves.push({
+  x:Math.random()*FW, y:Math.random()*FH, vx:(Math.random()-0.5)*0.15,
+  vy:CFG.leafSpeed*(0.6+Math.random()*0.8), ph:Math.random()*Math.PI*2 }); }
+
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='escape'){ endGame(0,true); return; }
+  if(k===' '||k==='enter') e.preventDefault();
+  if(!running){ if(k===' '||k==='enter'||k==='f'||k==='j') start(); return; }
+  if(e.repeat) return;
+  if(k==='f'||k===' ') lockRow(state.p1);
+  if(k==='j'||k==='enter') lockRow(state.p2);
+});
+
+// ---------- poser une barre ----------
+function lockRow(pl){
+  if(pl.over||pl.won||!pl.slider||state.over) return;
+  const s=pl.slider, col=pl.stack.length;
+  const below = pl.stack[col-1] || {y:0, h:FH};        // mur du fond = pleine hauteur
+  const nt=Math.max(s.y, below.y), nb=Math.min(s.y+s.h, below.y+below.h);
+  const nh=Math.round(nb-nt);
+  if(nh<=0){ collapse(pl); return; }
+  const perfect=(Math.round(s.h-nh)<=0);
+  const x=colX(pl.side,col);
+  if(s.y<nt) addFall(pl, x, s.y, Math.round(nt-s.y));           // rognure haute qui tombe
+  if(s.y+s.h>nb) addFall(pl, x, nb, Math.round(s.y+s.h-nb));    // rognure basse
+  pl.hueShift=(pl.hueShift+17)%60;
+  const hue=pl.hueBase+pl.hueShift-30;
+  pl.stack.push({ y:Math.round(nt), h:nh, hue });
+  fireVolley(pl, nh, perfect);
+  if(pl.stack.length>=CFG.REACH){ pl.won=true; endGame(pl.side); return; }
+  spawnSlider(pl);
+}
+function collapse(pl){ pl.over=true; const x=colX(pl.side,pl.stack.length);
+  addFall(pl, x, pl.slider.y, pl.slider.h); pl.slider=null; endGame(pl.side===1?2:1); }
+
+function fireVolley(pl, h, perfect){
+  const foe = pl.side===1?state.p2:state.p1;
+  const n = Math.max(1, Math.round(h/CFG.dmgDivisor)) + (perfect?CFG.perfectBonus:0);
+  const col=pl.stack.length-1;
+  const fx = frontX(pl.side,col);
+  const vx = pl.side===1 ? CFG.fireSpeed : -CFG.fireSpeed;
+  const bar = pl.stack[col];
+  const foeTip = foe.stack[foe.stack.length-1];
+  const tgtX = frontX(foe.side, Math.max(0,foe.stack.length-1));
+  const tgtY = foeTip ? foeTip.y+foeTip.h/2 : FH/2;
+  const time = Math.abs(tgtX-fx)/CFG.fireSpeed;
+  for(let i=0;i<n;i++){
+    const y0 = bar.y + Math.random()*bar.h;
+    const ty = tgtY + (Math.random()-0.5)*6;
+    state.shots.push({ x:fx, y:y0, vx, vy:(ty-y0)/Math.max(1,time), owner:pl.side, delay:i*3 });
+  }
+}
+
+// ---------- logique ----------
+function update(){
+  state.t++;
+  for(const pl of [state.p1,state.p2]){ const s=pl.slider; if(!s) continue;
+    s.y+=s.dir*s.speed;
+    if(s.y<=0){ s.y=0; s.dir=1; }
+    if(s.y+s.h>=FH){ s.y=FH-s.h; s.dir=-1; } }
+  for(const p of state.shots){
+    if(p.delay>0){ p.delay--; continue; }
+    p.x+=p.vx; p.y+=p.vy;
+    const foe = p.owner===1?state.p2:state.p1;
+    const tipX = frontX(foe.side, Math.max(0,foe.stack.length-1));
+    const reached = p.owner===1 ? (p.x>=tipX) : (p.x<=tipX);
+    if(reached){ erode(foe,p); p.dead=true; }
+    if(p.y<0||p.y>FH) p.dead=true;
+  }
+  state.shots=state.shots.filter(p=>!p.dead && p.x>-3 && p.x<FW+3);
+  for(const k of state.sparks){ k.x+=k.vx; k.y+=k.vy; k.vy+=0.05; k.life--; }
+  state.sparks=state.sparks.filter(k=>k.life>0);
+  for(const f of state.falls){ f.y+=f.vy; f.vy+=0.35; }
+  state.falls=state.falls.filter(f=>f.y<FH+6);
+  for(const l of state.leaves){ l.x+=l.vx; l.y+=l.vy; l.ph+=0.04;
+    if(l.y>FH+CFG.leafLen){ l.y=-CFG.leafLen; l.x=Math.random()*FW; }
+    if(l.x<0)l.x+=FW; if(l.x>=FW)l.x-=FW; }
+}
+function erode(foe,p){
+  const tip=foe.stack[foe.stack.length-1];
+  if(!tip){ addSpark(p.x,p.y,-Math.sign(p.vx),true);
+    if(!foe.over){ foe.over=true; endGame(foe.side===1?2:1); } return; }
+  // ronge la pointe du côté d'où vient le tir (par le haut ou le bas selon y)
+  if(p.y < tip.y+tip.h/2){ tip.y+=1; tip.h-=1; } else { tip.h-=1; }
+  addSpark(p.x,p.y,-Math.sign(p.vx));
+  if(tip.h<=0){
+    addFall(foe, colX(foe.side,foe.stack.length-1), tip.y, 3, true);
+    foe.stack.pop(); addSpark(p.x,p.y,-Math.sign(p.vx),true);
+    if(foe.slider){ const nc=foe.stack.length; foe.slider.h=Math.min(foe.slider.h,heightCap(nc)); }
+    if(foe.stack.length===0 && !foe.over){ foe.over=true; endGame(foe.side===1?2:1); }
+  }
+}
+function addSpark(x,y,dir,big=false){ const n=big?9:3;
+  for(let i=0;i<n;i++) state.sparks.push({x:x+(Math.random()-0.5)*2,y,
+    vx:dir*Math.random()*1.0, vy:(Math.random()-0.5)*1.3, life:big?16:9, big}); }
+function addFall(pl,x,y,h){ state.falls.push({x,y,h,w:CFG.COL_W,vy:0.4,hue:pl.hueBase}); }
+
+// ---------- rendu ----------
+function px(x,y,col,a=1){ ctx.globalAlpha=a; ctx.fillStyle=col;
+  ctx.fillRect(Math.round(x)*S, Math.round(y)*S, S-1, S-1); }
+// barre VERTICALE : liseré avant (clair) / arrière (ombre)
+function drawColBar(side,x,y,h,hue){
+  const fill=hsv(hue,220,235), lit=hsv(hue,110,255), sh=hsv(hue,235,120);
+  for(let j=0;j<h;j++)for(let i=0;i<CFG.COL_W;i++){
+    const front = side===1 ? (i===CFG.COL_W-1) : (i===0);
+    const back  = side===1 ? (i===0) : (i===CFG.COL_W-1);
+    px(x+i, y+j, front?lit:(back?sh:fill), 0.95); }
+}
+function draw(){
+  ctx.globalAlpha=1; ctx.fillStyle=COL.bg; ctx.fillRect(0,0,canvas.width,canvas.height);
+  ctx.fillStyle=COL.sep; for(let i=1;i<PANELS;i++) ctx.fillRect(i*PANEL*S-1,0,2,canvas.height);
+  ctx.fillStyle='#0a0a12'; ctx.fillRect(FW*S/2-1,0,2,canvas.height);   // ligne médiane
+  for(const l of state.leaves){ const sway=Math.sin(l.ph)*0.6;
+    for(let k=0;k<CFG.leafLen;k++){ const t=k/(CFG.leafLen-1);
+      px(l.x+sway*t, l.y-k, COL.leaf, CFG.leafAlpha*(1-0.55*t)); } }
+  for(const pl of [state.p1,state.p2]){
+    for(let c=0;c<pl.stack.length;c++){ const b=pl.stack[c]; drawColBar(pl.side, colX(pl.side,c), b.y, b.h, b.hue); }
+    if(pl.slider){ const s=pl.slider, c=pl.stack.length;
+      drawColBar(pl.side, colX(pl.side,c), s.y, s.h, pl.hueBase);
+      const a=0.4+0.4*Math.sin(state.t*0.35);
+      for(let j=0;j<s.h;j++) px(colX(pl.side,c)+(pl.side===1?CFG.COL_W-1:0), s.y+j, COL.core, a*0.5);
+    }
+  }
+  for(const f of state.falls){ for(let j=0;j<f.h;j++) for(let i=0;i<f.w;i++)
+    px(f.x+i, f.y+j, hsv(f.hue,180,150), 0.8); }
+  for(const p of state.shots){ if(p.delay>0)continue;
+    px(p.x,p.y,COL.shot,1); px(p.x-Math.sign(p.vx),p.y,COL.shot,0.4); }
+  for(const k of state.sparks) px(k.x,k.y, k.big?COL.core:COL.erode, Math.max(0,k.life/15));
+}
+
+function loop(){ if(!running) return; update(); draw(); raf=requestAnimationFrame(loop); }
+function start(){ state=newState(); running=true;
+  document.getElementById('overlay').classList.add('hidden'); syncHud();
+  cancelAnimationFrame(raf); loop(); }
+function endGame(winner, manual=false){
+  if(state&&state.over&&!manual) return; if(state) state.over=true;
+  running=false; cancelAnimationFrame(raf);
+  const ov=document.getElementById('overlay'), t=ov.querySelector('.big'), p=ov.querySelector('p');
+  if(!manual){ t.textContent=winner===1?'JOUEUR 1 GAGNE':'JOUEUR 2 GAGNE';
+    t.style.color=winner===1?'#39d353':'#38d0ff';
+    p.innerHTML='Centre atteint ou tour adverse rasée. <b>Rejouer ?</b>';
+    document.getElementById('startBtn').textContent='Rejouer';
+  }else{ t.textContent='MATRICE DUEL — STACKER'; t.style.color='';
+    document.getElementById('startBtn').textContent='Commencer'; }
+  ov.classList.remove('hidden'); syncHud();
+}
+function syncHud(){ document.getElementById('h1').textContent=state?state.p1.stack.length:0;
+  document.getElementById('h2').textContent=state?state.p2.stack.length:0; }
+setInterval(()=>{ if(running) syncHud(); },100);
+
+document.getElementById('startBtn').addEventListener('click',start);
+state=newState();
+(function idle(){ if(running) return; state.t++;
+  for(const l of state.leaves){ l.x+=l.vx; l.y+=l.vy; l.ph+=0.04;
+    if(l.y>FH+CFG.leafLen){ l.y=-CFG.leafLen; l.x=Math.random()*FW; } }
+  for(const pl of [state.p1,state.p2]){ const s=pl.slider; if(s){ s.y+=s.dir*s.speed;
+    if(s.y<=0){s.y=0;s.dir=1;} if(s.y+s.h>=FH){s.y=FH-s.h;s.dir=-1;} } }
+  draw(); requestAnimationFrame(idle); })();
+</script>
+</body>
+</html>

@@ -1,0 +1,410 @@
+<title>Matrice — Console des effets</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+  :root{
+    --bg:#08090d; --panel:#101319; --panel2:#161b23; --line:#232a34;
+    --ink:#e8eef4; --dim:#8b96a4; --faint:#5a6472;
+    --accent:#66e0d6; --accent-dim:#2f5f5b; --glitch:#ff5470;
+    --dot-off:#1b212b; --dot-on:#e9f6f4;
+    --shadow:0 18px 50px rgba(0,0,0,.55);
+    --r:14px;
+    --f-display:"Chakra Petch",system-ui,sans-serif;
+    --f-body:"IBM Plex Sans",system-ui,sans-serif;
+    --f-mono:"IBM Plex Mono",ui-monospace,monospace;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    background:var(--bg); color:var(--ink); font-family:var(--f-body);
+    line-height:1.55; -webkit-font-smoothing:antialiased;
+    background-image:radial-gradient(circle at 18% -10%,rgba(102,224,214,.06),transparent 45%),
+                     radial-gradient(circle at 90% 0%,rgba(255,84,112,.05),transparent 40%);
+  }
+  .wrap{max-width:1180px;margin:0 auto;padding:clamp(18px,3.5vw,40px)}
+
+  /* ── Header ── */
+  header{display:flex;flex-wrap:wrap;gap:20px 28px;align-items:flex-end;justify-content:space-between;
+    padding-bottom:22px;border-bottom:1px solid var(--line)}
+  .brand .eyebrow{font-family:var(--f-mono);font-size:.72rem;letter-spacing:.32em;text-transform:uppercase;color:var(--accent);margin:0 0 6px}
+  .brand h1{font-family:var(--f-display);font-weight:700;font-size:clamp(1.9rem,5vw,3.1rem);line-height:.98;
+    margin:0;letter-spacing:.01em;text-wrap:balance}
+  .brand h1 span{color:var(--dim)}
+  .brand p{margin:10px 0 0;color:var(--dim);max-width:46ch;font-size:.95rem}
+  .specs{display:flex;flex-direction:column;gap:6px;font-family:var(--f-mono);font-size:.74rem;color:var(--dim)}
+  .specs b{color:var(--ink);font-weight:600}
+  .specs .k{color:var(--faint)}
+
+  /* ── Section title ── */
+  .sec{margin-top:clamp(30px,5vw,52px)}
+  .sec-head{display:flex;align-items:baseline;gap:14px;margin-bottom:16px}
+  .sec-head h2{font-family:var(--f-display);font-weight:600;font-size:1.15rem;letter-spacing:.14em;text-transform:uppercase;margin:0}
+  .sec-head .idx{font-family:var(--f-mono);font-size:.74rem;color:var(--accent)}
+  .sec-head .line{flex:1;height:1px;background:var(--line)}
+  .sec-head .hint{font-size:.78rem;color:var(--faint)}
+
+  /* ── Effects grid ── */
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:14px}
+  .card{position:relative;text-align:left;background:var(--panel);border:1px solid var(--line);
+    border-radius:var(--r);padding:14px;cursor:pointer;color:inherit;font:inherit;
+    display:flex;flex-direction:column;gap:11px;transition:border-color .16s,transform .16s,box-shadow .16s}
+  .card:hover,.card:focus-visible{border-color:var(--accent-dim);transform:translateY(-3px);box-shadow:var(--shadow);outline:none}
+  .card:focus-visible{border-color:var(--accent)}
+  .card .num{position:absolute;top:12px;right:13px;font-family:var(--f-mono);font-size:.7rem;color:var(--faint)}
+  .thumb{width:100%;aspect-ratio:1/1;background:#05060a;border-radius:9px;border:1px solid #10151c;display:block}
+  .card h3{font-family:var(--f-display);font-weight:600;font-size:1.02rem;letter-spacing:.06em;margin:0}
+  .card .tag{color:var(--dim);font-size:.82rem;margin:-4px 0 0}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}
+  .chip{font-family:var(--f-mono);font-size:.66rem;letter-spacing:.04em;padding:3px 8px;border-radius:999px;
+    border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+  .chip.pot{border-color:var(--accent-dim);color:var(--accent)}
+  .chip.var{color:#c3b3ef;border-color:#403a5a}
+  .chip.gl{border-color:#5c2a35;color:var(--glitch)}
+
+  /* ── Remote ── */
+  .remote{display:grid;grid-template-columns:1.1fr .9fr;gap:16px}
+  @media(max-width:720px){.remote{grid-template-columns:1fr}}
+  .panelbox{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:18px}
+  .ctrls{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .btn{display:flex;flex-direction:column;gap:6px;align-items:flex-start;text-align:left;
+    background:var(--panel2);border:1px solid var(--line);border-radius:11px;padding:13px 14px;cursor:pointer;color:inherit;font:inherit;
+    transition:border-color .16s,transform .12s}
+  .btn:hover,.btn:focus-visible{border-color:var(--accent);outline:none;transform:translateY(-2px)}
+  .btn.glitch:hover,.btn.glitch:focus-visible{border-color:var(--glitch)}
+  .btn .pin{font-family:var(--f-mono);font-size:.68rem;color:var(--faint)}
+  .btn .nm{font-family:var(--f-display);font-weight:600;letter-spacing:.06em}
+  .btn .ro{font-size:.78rem;color:var(--dim)}
+  .btn.glitch .nm{color:var(--glitch)}
+
+  .pot{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;height:100%}
+  .dial{width:120px;height:120px;border-radius:50%;background:
+      radial-gradient(circle at 50% 42%,#1c2530,#0c1016 70%);
+    border:1px solid var(--line);position:relative;cursor:pointer;transition:border-color .16s,transform .12s}
+  .dial:hover,.dial:focus-visible{border-color:var(--accent);outline:none;transform:scale(1.03)}
+  .dial::after{content:"";position:absolute;left:50%;top:12px;width:3px;height:34px;border-radius:2px;
+    background:var(--accent);transform:translateX(-50%);box-shadow:0 0 10px var(--accent)}
+  .pot .cap{text-align:center}
+  .pot .cap .nm{font-family:var(--f-display);font-weight:600;letter-spacing:.08em}
+  .pot .cap .pin{font-family:var(--f-mono);font-size:.7rem;color:var(--faint)}
+  .pot .cap p{margin:6px 0 0;font-size:.8rem;color:var(--dim);max-width:26ch}
+
+  .notes{margin-top:14px;display:grid;gap:10px}
+  .note{display:flex;gap:11px;align-items:flex-start;background:var(--panel);border:1px solid var(--line);
+    border-radius:11px;padding:12px 14px;font-size:.85rem;color:var(--dim)}
+  .note b{color:var(--ink);font-weight:600}
+  .note .mk{font-family:var(--f-mono);color:var(--accent);font-size:.8rem;margin-top:1px}
+
+  footer{margin-top:40px;padding-top:18px;border-top:1px solid var(--line);
+    font-family:var(--f-mono);font-size:.72rem;color:var(--faint);display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:space-between}
+
+  /* ── Modal ── */
+  .scrim{position:fixed;inset:0;background:rgba(4,5,8,.72);backdrop-filter:blur(3px);
+    display:none;align-items:center;justify-content:center;padding:20px;z-index:20}
+  .scrim.open{display:flex}
+  .modal{width:min(560px,100%);max-height:90vh;overflow:auto;background:var(--panel);
+    border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:22px}
+  .modal .top{display:flex;gap:16px;align-items:flex-start;justify-content:space-between}
+  .modal .mthumb{width:96px;height:96px;flex:none;background:#05060a;border-radius:11px;border:1px solid #10151c}
+  .modal h3{font-family:var(--f-display);font-weight:700;font-size:1.5rem;letter-spacing:.04em;margin:2px 0 2px}
+  .modal .kind{font-family:var(--f-mono);font-size:.7rem;letter-spacing:.2em;text-transform:uppercase;color:var(--accent)}
+  .modal .desc{margin:14px 0 0;color:var(--ink);opacity:.92}
+  .rows{margin-top:16px;display:grid;gap:1px;background:var(--line);border:1px solid var(--line);border-radius:11px;overflow:hidden}
+  .row{display:grid;grid-template-columns:120px 1fr;gap:10px;background:var(--panel);padding:11px 14px;font-size:.87rem}
+  .row .lb{font-family:var(--f-mono);font-size:.72rem;letter-spacing:.08em;text-transform:uppercase;color:var(--faint);padding-top:2px}
+  .row .vl{color:var(--dim)}
+  .row .vl b{color:var(--ink);font-weight:600}
+  .xbtn{flex:none;width:34px;height:34px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);
+    color:var(--dim);font-size:1.1rem;cursor:pointer;line-height:1}
+  .xbtn:hover,.xbtn:focus-visible{border-color:var(--accent);color:var(--ink);outline:none}
+
+  @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <p class="eyebrow">HUB75 · 64×64 · monochrome</p>
+      <h1>Matrice&nbsp;<span>//</span>&nbsp;Effets</h1>
+      <p>Console de référence : les 13 effets en service et la télécommande sans fil. Clique un effet ou une commande pour le détail.</p>
+    </div>
+    <div class="specs">
+      <div><span class="k">MATRICE&nbsp;</span> <b>ESP32-S3</b> + panneau 64×64</div>
+      <div><span class="k">MANETTE&nbsp;</span> <b>ESP32</b> · 4 boutons + potard</div>
+      <div><span class="k">LIAISON&nbsp;</span> <b>ESP-NOW</b> · canal 1</div>
+    </div>
+  </header>
+
+  <section class="sec">
+    <div class="sec-head">
+      <span class="idx">13</span>
+      <h2>Effets</h2>
+      <span class="line"></span>
+      <span class="hint">cliquer pour le détail</span>
+    </div>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <section class="sec">
+    <div class="sec-head">
+      <span class="idx">04+1</span>
+      <h2>Télécommande</h2>
+      <span class="line"></span>
+      <span class="hint">4 boutons · 1 potentiomètre</span>
+    </div>
+    <div class="remote">
+      <div class="panelbox">
+        <div class="ctrls" id="ctrls"></div>
+      </div>
+      <div class="panelbox pot">
+        <button class="dial" id="dial" aria-label="Potentiomètre, détail"></button>
+        <div class="cap">
+          <div class="nm">POTARD</div>
+          <div class="pin">GPIO 34 · ADC1</div>
+          <p>Règle l'effet en cours — ou l'intensité du glitch quand il est actif.</p>
+        </div>
+      </div>
+    </div>
+    <div class="notes">
+      <div class="note"><span class="mk">i</span><div><b>Vitesse &amp; couleur</b> sont aux valeurs médianes : il n'y a pas de capteurs A/B pour l'instant, tout est piloté aux 4 boutons + potard.</div></div>
+      <div class="note"><span class="mk">±</span><div><b>Variante</b> n'agit que sur certains effets (Carré, Onde, Vertical, Oscillo, Spectre, Points, Fenêtre) et reste <b>mémorisée par effet</b>.</div></div>
+      <div class="note" style="border-color:#3a2530"><span class="mk" style="color:var(--glitch)">▚</span><div><b>Glitch</b> se superpose à n'importe quel effet et se dose au potard : d'abord rien, puis le <b>décalage horizontal</b> de bandes monte, puis des <b>traits et points</b> apparaissent.</div></div>
+    </div>
+  </section>
+
+  <footer>
+    <span>ESP-matrix-controle · console des effets</span>
+    <span>SUIVANT 18 · PRÉCÉDENT 5 · VARIANTE 17 · GLITCH 16 · POT 34</span>
+  </footer>
+</div>
+
+<div class="scrim" id="scrim" role="dialog" aria-modal="true" aria-labelledby="mtitle">
+  <div class="modal" id="modal"></div>
+</div>
+
+<script>
+/* ── Données ─────────────────────────────────────────────── */
+const EFFECTS = [
+  {id:"carre", num:"00", name:"CARRÉ", tag:"Carrés à motifs qui respirent",
+   pot:"Densité + vitesse des motifs", variante:"Jeu de tailles des 3 carrés",
+   desc:"Trois carrés concentriques, chacun rempli d'un motif (points, lignes, damier ou carrés imbriqués) dont la densité respire lentement. Les motifs se succèdent dans le temps, décalés d'un carré à l'autre — chaque carré a donc sa propre densité. Volontairement stable : peu de scintillement."},
+  {id:"onde", num:"01", name:"ONDE", tag:"Anneaux concentriques",
+   pot:"Nombre d'anneaux + vitesse", variante:"Sens : vers l'extérieur / l'intérieur",
+   desc:"Des anneaux naissent au centre et s'étendent vers les bords en s'estompant. Le potard fait évoluer à la fois le nombre d'anneaux et la vitesse de défilement."},
+  {id:"vertical", num:"02", name:"VERTICAL", tag:"Particules à traînée",
+   pot:"Nombre de particules", variante:"Axe : vertical / horizontal",
+   desc:"Des particules montent et descendent sur des colonnes fixes, chacune avec sa vitesse et son sens, laissant une traînée qui s'estompe (enroulement torique aux bords)."},
+  {id:"oscillo", num:"03", name:"OSCILLO", tag:"Forme d'onde qui vibre",
+   pot:"Quantité d'harmonique", variante:"Forme : sinus / carré / dent de scie / riche",
+   desc:"Une ligne continue dont la hauteur suit une somme de sinus, animée dans le temps. L'aspect « écran de synthé »."},
+  {id:"spectre", num:"04", name:"SPECTRE", tag:"Égaliseur à barres",
+   pot:"Hauteur globale", variante:"Depuis le bas / miroir depuis le centre",
+   desc:"Seize colonnes qui montent et retombent — attaque vive, chute lente comme un VU-mètre — avec un capuchon lumineux en haut de chaque barre."},
+  {id:"eclairs", num:"05", name:"ÉCLAIRS", tag:"Éclairs par à-coups",
+   pot:null, variante:null,
+   desc:"Des éclairs jaillissent par à-coups (rafales irrégulières), et chaque coup est tiré au sort : simple, ramifié (atterrissage en 2-3 branches) ou double. Flash de fond à l'impact."},
+  {id:"zones", num:"06", name:"ZONES", tag:"Plasma à partir d'un noise",
+   pot:"Zoom (finesse du grain)", variante:null,
+   desc:"Un plasma monochrome basé sur un value-noise animé : les nappes naissent au centre et se propagent vers les bords. Volontairement sobre (blanc, peu lumineux). Le potard règle le zoom, des grandes nappes au grain fin."},
+  {id:"visage", num:"07", name:"VISAGE", tag:"Silhouette de profil fixe",
+   pot:null, variante:null,
+   desc:"Une silhouette de visage de profil, immobile (importée d'une image). Sert surtout de support aux glitchs : active le glitch pour la voir se déchirer."},
+  {id:"ciel", num:"08", name:"CIEL", tag:"Ciel étoilé + filantes",
+   pot:"Nombre d'étoiles", variante:null,
+   desc:"Un ciel d'étoiles qui scintillent, traversé de temps en temps par une étoile filante avec sa traînée."},
+  {id:"eclipse", num:"09", name:"ÉCLIPSE", tag:"Lune qui occulte le soleil",
+   pot:"Position de la lune", variante:null,
+   desc:"Un soleil net entouré d'une fine couronne. Le potard déplace une lune sombre de gauche à droite ; au centre, l'éclipse est quasi totale et il ne reste qu'un mince anneau."},
+  {id:"vcarres", num:"10", name:"VCARRES", tag:"Vertical à blocs 5×5",
+   pot:"Nombre de blocs", variante:null,
+   desc:"Comme Vertical, mais les particules sont des carrés pleins de 5×5 pixels, avec une courte traînée."},
+  {id:"points", num:"11", name:"POINTS", grid:64, tag:"Grille de points + mobiles H/V",
+   pot:"Espacement de la grille", variante:"Nombre / axe des mobiles",
+   desc:"Une grille régulière de points fixes, seuls et séparés. Quelques points mobiles vifs circulent entre eux en ligne droite — strictement de haut en bas ou de gauche à droite — sur les couloirs intermédiaires, avec une courte traînée. Aperçu en 64×64 (résolution matrice)."},
+  {id:"fenetre", num:"12", name:"FENÊTRE", grid:64, tag:"Fenêtre sur une surface organique",
+   pot:"Zoom (taille des nappes)", variante:"Type de champ organique",
+   desc:"La matrice est une fenêtre limitée sur une surface plus grande qui défile derrière elle. Le motif est ici organique : un champ de bruit lisse dont on trace les contours (lignes topographiques qui coulent), plutôt qu'une grille rigide. Par moments, une rafale de glitch décale des bandes de lignes en X (signal cassé) puis l'image se recale. Aperçu en 64×64 (résolution matrice)."},
+];
+
+const CONTROLS = [
+  {id:"next", pin:"GPIO 18", nm:"SUIVANT", ro:"Effet suivant",
+   desc:"Passe à l'effet suivant (cycle sur les 13 effets en service). Tout se déclenche à l'appui, pas au relâchement."},
+  {id:"prev", pin:"GPIO 5", nm:"PRÉCÉDENT", ro:"Effet précédent",
+   desc:"Revient à l'effet précédent. Avec Suivant, c'est toute la navigation entre effets."},
+  {id:"var", pin:"GPIO 17", nm:"VARIANTE", ro:"Variante de l'effet",
+   desc:"Change une variante de l'effet en cours (sens, forme, axe, motif…). Seuls Carré, Onde, Vertical, Oscillo, Spectre, Points et Fenêtre en ont une. La variante est mémorisée par effet : revenir dessus la retrouve."},
+  {id:"glitch", pin:"GPIO 16", nm:"GLITCH", ro:"Surcouche glitch ON/OFF", glitch:true,
+   desc:"Active ou coupe la surcouche glitch, par-dessus n'importe quel effet. Une fois actif, le potard la dose progressivement : d'abord rien, puis des bandes de lignes se décalent horizontalement de plus en plus (façon signal cassé), puis des traits vifs et des points parasites apparaissent. Coupé, le potard revient au réglage de l'effet. Si la manette est perdue, le glitch se coupe tout seul."},
+];
+
+/* ── Vignettes dot-matrix ────────────────────────────────── */
+const G = 22;                     // dots par côté (defaut). 64 pour les effets portes a la resolution matrice.
+function mkCanvas(el,drawFn,grid){
+  const dpr = Math.min(2, window.devicePixelRatio||1);
+  function size(){ const r=el.getBoundingClientRect(); el.width=r.width*dpr; el.height=r.height*dpr; }
+  size();
+  el._draw = drawFn; el._g = grid||G; el._dpr=dpr; el._size=size;
+  CANVASES.push(el);
+}
+const CANVASES=[];
+function rnd(s){ // hash pseudo-aleatoire deterministe
+  s=(s*1103515245+12345)&0x7fffffff; return (s%1000)/1000;
+}
+// Bruit de valeur lisse (0..1) pour les motifs organiques : hash entier sur une
+// grille, interpole en bilineaire avec adoucissement.
+function vn(x,y){
+  const xi=Math.floor(x), yi=Math.floor(y), xf=x-xi, yf=y-yi;
+  const u=xf*xf*(3-2*xf), v=yf*yf*(3-2*yf);
+  const h=(a,b)=>{let s=(a*374761393+b*668265263)|0; s=(s^(s>>13))*1274126177|0; return ((s>>>16)&1023)/1023;};
+  const a=h(xi,yi), b=h(xi+1,yi), c=h(xi,yi+1), d=h(xi+1,yi+1);
+  const ab=a+(b-a)*u, cd=c+(d-c)*u; return ab+(cd-ab)*v;
+}
+function renderDots(el,bright){
+  const ctx=el.getContext("2d"); const W=el.width,H=el.height; const g=el._g;
+  ctx.clearRect(0,0,W,H);
+  const cell=Math.min(W,H)/g; const rad=cell*0.40;
+  const offx=(W-cell*g)/2, offy=(H-cell*g)/2;
+  for(let y=0;y<g;y++)for(let x=0;x<g;x++){
+    const b=Math.max(0,Math.min(1,bright(x,y)));
+    const cx=offx+cell*(x+0.5), cy=offy+cell*(y+0.5);
+    ctx.beginPath(); ctx.arc(cx,cy,rad,0,7);
+    if(b<0.06){ ctx.fillStyle="#141a22"; }
+    else{ const v=Math.round(60+195*b); ctx.fillStyle=`rgb(${Math.round(v*0.9)},${v},${Math.round(v*0.96)})`; }
+    ctx.fill();
+  }
+}
+/* profil de visage tres schematique (colonne droite de x actif par ligne) */
+const FACE=[[.30,.55],[.34,.60],[.40,.66],[.44,.70],[.46,.72],[.47,.78],[.44,.72],[.47,.74],[.45,.70],[.42,.66],[.40,.62],[.40,.64],[.42,.66],[.40,.60],[.36,.54],[.34,.50],[.33,.49],[.33,.50],[.34,.52],[.35,.54],[.36,.55],[.36,.55]];
+
+const DRAW = {
+  carre:(x,y,t)=>{const cx=G/2-.5,cy=G/2-.5;const d=Math.max(Math.abs(x-cx),Math.abs(y-cy));
+    const rings=[3,6,9];let b=0;for(const r of rings){if(Math.abs(d-r)<0.6)b=Math.max(b,.9);
+      else if(d<r&&((x+y+Math.floor(t*2))%2===0)&&d<r-.6)b=Math.max(b,.18);}return b;},
+  onde:(x,y,t)=>{const cx=G/2-.5,cy=G/2-.5;const d=Math.hypot(x-cx,y-cy);
+    return Math.max(0,Math.cos(d*0.9-t*3)*.5+.5)*Math.max(0,1-d/12);},
+  vertical:(x,y,t)=>{const cols=[3,8,13,18];let b=0;for(let i=0;i<cols.length;i++){if(Math.abs(x-cols[i])<0.5){
+    const head=((t*7*(1+i*.2)+i*5)%G);const dy=((y-head)%G+G)%G;if(dy<4)b=Math.max(b,1-dy/4);}}return b;},
+  oscillo:(x,y,t)=>{const yy=G/2+Math.sin(x*0.5+t*3)*5+Math.sin(x*1.1-t*4)*2;return Math.abs(y-yy)<1?1:0;},
+  spectre:(x,y,t)=>{const bar=Math.floor(x/2);const h=(Math.abs(Math.sin(bar*1.3+t*2)*Math.sin(t*1.1+bar))*G*.8)+1;
+    return (G-1-y)<h?(.4+.6*((G-1-y)/h)):0;},
+  eclairs:(x,y,t)=>{const ph=Math.floor(t*0.7);const seed=ph*13;const bx=4+Math.floor(rnd(seed)*14);
+    const jag=bx+Math.round(Math.sin(y*0.9+seed)*2);const on=(t*0.7%1)<0.4;if(!on)return 0;
+    if(y<14)return Math.abs(x-jag)<0.6?1:0;const f=(x-jag)*(rnd(seed+y)>.5?1:-1);
+    return Math.abs(x-(jag+Math.round((y-14)*(rnd(seed)>.5?1:-1))))<0.6?.8:0;},
+  zones:(x,y,t)=>{return (Math.sin(x*0.6+t)+Math.sin(y*0.7-t*0.8)+Math.sin((x+y)*0.5+t*1.3))/3*.5+.5;},
+  visage:(x,y,t)=>{const row=FACE[y]||[.4,.5];const l=row[0]*G,r=row[1]*G;return (x>=l-0.6&&x<=r+0.6&&(Math.abs(x-l)<0.9||Math.abs(x-r)<0.9))?.95:(x>l&&x<r?.10:0);},
+  ciel:(x,y,t)=>{const s=rnd(x*31+y*17);if(s>0.82){return .3+.7*(Math.sin(t*2+s*30)*.5+.5);}
+    const sh=(t*9)%40;const sx=sh,sy=sh*0.6;if(Math.hypot(x-sx,y-sy)<0.8)return 1;return 0;},
+  eclipse:(x,y,t)=>{const cx=G/2-.5,cy=G/2-.5;const d=Math.hypot(x-cx,y-cy);const R=6;
+    let b=d<R?1:(Math.abs(d-(R+1.5))<0.7?.3:0);const mx=cx+Math.sin(t*0.8)*8;
+    if(Math.hypot(x-mx,y-cy)<R+0.6)b=0;return b;},
+  vcarres:(x,y,t)=>{const cols=[3,9,15];let b=0;for(let i=0;i<cols.length;i++){const head=((t*6*(1+i*.3)+i*7)%G);
+    for(let k=0;k<3;k++){const by=((head-k*5)%G+G)%G;if(Math.abs(x-cols[i])<2.5&&Math.abs(((y-by)%G+G)%G)<2.5)b=Math.max(b,1-k*.35);}}return b;},
+  points:(x,y,t,g)=>{const sp=8,off=4;                        // grille reguliere : points a 4,12,20,...
+    let b=0;
+    const gx=((x-off)%sp+sp)%sp, gy=((y-off)%sp+sp)%sp;
+    if(gx===0&&gy===0)b=0.20;                                  // point fixe, seul et separe
+    const mid=off+sp/2;                                        // couloirs intermediaires (entre 2 points)
+    // mobiles rectilignes : axe H (rangee fixe) ou V (colonne fixe), vitesse px/s signee
+    const movers=[['h',mid+0*sp, 11],['h',mid+5*sp,-8],['v',mid+2*sp,9],['v',mid+6*sp,-13]];
+    for(const m of movers){const spd=m[2],head=((spd*t)%g+g)%g,dir=Math.sign(spd);
+      for(let k=0;k<6;k++){const p=((head-dir*k)%g+g)%g,f=1-k/6;
+        if(m[0]==='h'){if(Math.abs(y-m[1])<0.6&&Math.abs(x-p)<0.7)b=Math.max(b,f);}
+        else          {if(Math.abs(x-m[1])<0.6&&Math.abs(y-p)<0.7)b=Math.max(b,f);}}}
+    return b;},
+  fenetre:(x,y,t,g)=>{const ox=t*5.0,oy=t*1.8;                // surface organique qui defile
+    let sh=0; if((t%3.2)<0.5){const band=Math.floor(y/4);      // rafale de glitch ~0.5s / 3.2s
+      sh=(rnd(band*13)>.5?1:-1)*Math.round(rnd(band*7+Math.floor(t*12))*8);}
+    const sc=0.09, wx=(x+ox+sh)*sc, wy=(y+oy)*sc;             // zoom des nappes
+    const n=vn(wx,wy)*0.65+vn(wx*2.1+5,wy*2.1+9)*0.35;        // 2 octaves -> plus organique
+    const lv=6, dd=Math.abs(n*lv-Math.round(n*lv));           // contours : n franchit des niveaux
+    let b=dd<0.10?1:0;                                         // ligne de contour (topographique)
+    return Math.max(b, n>0.62?0.14:0);},                      // + remplissage faible des hauteurs
+  squares:(x,y,t)=>{const cx=G/2-.5,cy=G/2-.5;let b=0;const sides=[4,7,10];for(let s=0;s<sides.length;s++){const r=sides[s];
+    const per=8*r;let dd=((t*40*(1+s*.2)+s*20)%per);let px,py;
+    if(dd<2*r){px=cx-r+dd;py=cy-r;}else if(dd<4*r){px=cx+r;py=cy-r+(dd-2*r);}
+    else if(dd<6*r){px=cx+r-(dd-4*r);py=cy+r;}else{px=cx-r;py=cy+r-(dd-6*r);}
+    if(Math.hypot(x-px,y-py)<1.2)b=Math.max(b,1);const dm=Math.max(Math.abs(x-cx),Math.abs(y-cy));
+    if(Math.abs(dm-r)<0.5)b=Math.max(b,.12);}return b;},
+};
+
+let T0=performance.now();
+function tick(now){
+  const t=(now-T0)/1000;
+  for(const el of CANVASES){
+    if(!el.isConnected)continue;
+    const r=el.getBoundingClientRect();
+    if(r.bottom<-40||r.top>innerHeight+40)continue; // hors ecran : on saute
+    renderDots(el,(x,y)=>el._draw(x,y,t,el._g));
+  }
+  requestAnimationFrame(tick);
+}
+
+/* ── Construction du DOM ─────────────────────────────────── */
+const grid=document.getElementById("grid");
+EFFECTS.forEach(e=>{
+  const b=document.createElement("button"); b.className="card"; b.type="button";
+  b.setAttribute("aria-label",e.name+", détail");
+  const cv=document.createElement("canvas"); cv.className="thumb";
+  const chips=[]; if(e.pot)chips.push('<span class="chip pot">POT · '+shorten(e.pot)+'</span>');
+  if(e.variante)chips.push('<span class="chip var">VAR</span>');
+  b.innerHTML='<span class="num">'+e.num+'</span>';
+  b.appendChild(cv);
+  const meta=document.createElement("div");
+  meta.innerHTML='<h3>'+e.name+'</h3><p class="tag">'+e.tag+'</p>';
+  b.appendChild(meta);
+  const cw=document.createElement("div"); cw.className="chips"; cw.innerHTML=chips.join(""); b.appendChild(cw);
+  b.addEventListener("click",()=>openEffect(e));
+  grid.appendChild(b);
+  mkCanvas(cv,DRAW[e.id],e.grid);
+});
+function shorten(s){return s.split("(")[0].split(":")[0].trim().slice(0,14);}
+
+const ctrls=document.getElementById("ctrls");
+CONTROLS.forEach(c=>{
+  const b=document.createElement("button"); b.className="btn"+(c.glitch?" glitch":""); b.type="button";
+  b.innerHTML='<span class="pin">'+c.pin+'</span><span class="nm">'+c.nm+'</span><span class="ro">'+c.ro+'</span>';
+  b.addEventListener("click",()=>openControl(c));
+  ctrls.appendChild(b);
+});
+document.getElementById("dial").addEventListener("click",()=>openControl({
+  pin:"GPIO 34 · ADC1",nm:"POTENTIOMÈTRE",ro:"Réglage continu",
+  desc:"Un seul potentiomètre pour tout régler. Quand le glitch est coupé, il agit sur le paramètre de l'effet en cours (densité, zoom, position de la lune, nombre de particules…). Quand le glitch est actif, il règle l'intensité des glitchs. Doit être sur une broche ADC1 (ici GPIO34) car l'ADC2 est inutilisable avec la radio."
+}));
+
+/* ── Modal ───────────────────────────────────────────────── */
+const scrim=document.getElementById("scrim"), modal=document.getElementById("modal");
+let lastFocus=null;
+function openEffect(e){
+  const rows=[];
+  rows.push(row("Potard", e.pot? '<b>'+e.pot+'</b>' : 'sans effet sur cet effet'));
+  rows.push(row("Variante", e.variante? '<b>'+e.variante+'</b>' : 'pas de variante'));
+  rows.push(row("Vitesse", 'valeur médiane (pas de capteur)'));
+  modal.innerHTML=
+    '<div class="top"><div><div class="kind">Effet · '+e.num+'</div><h3 id="mtitle">'+e.name+'</h3>'+
+    '<div style="color:var(--dim);font-size:.86rem">'+e.tag+'</div></div>'+
+    '<canvas class="mthumb" id="mcv"></canvas>'+
+    '<button class="xbtn" aria-label="Fermer" onclick="closeModal()">×</button></div>'+
+    '<p class="desc">'+e.desc+'</p>'+
+    '<div class="rows">'+rows.join("")+'</div>';
+  const mc=document.getElementById("mcv"); mkCanvas(mc,DRAW[e.id],e.grid);
+  show();
+}
+function openControl(c){
+  modal.innerHTML=
+    '<div class="top"><div><div class="kind">Commande · '+c.pin+'</div><h3 id="mtitle">'+c.nm+'</h3>'+
+    '<div style="color:var(--dim);font-size:.86rem">'+c.ro+'</div></div>'+
+    '<button class="xbtn" aria-label="Fermer" onclick="closeModal()">×</button></div>'+
+    '<p class="desc">'+c.desc+'</p>';
+  show();
+}
+function row(lb,vl){return '<div class="row"><div class="lb">'+lb+'</div><div class="vl">'+vl+'</div></div>';}
+function show(){lastFocus=document.activeElement;scrim.classList.add("open");
+  const x=modal.querySelector(".xbtn"); if(x)x.focus();}
+function closeModal(){scrim.classList.remove("open"); if(lastFocus)lastFocus.focus();}
+scrim.addEventListener("click",e=>{if(e.target===scrim)closeModal();});
+addEventListener("keydown",e=>{if(e.key==="Escape"&&scrim.classList.contains("open"))closeModal();});
+
+addEventListener("resize",()=>{for(const el of CANVASES){if(el.isConnected)el._size();}});
+requestAnimationFrame(tick);
+</script>

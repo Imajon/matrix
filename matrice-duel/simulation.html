@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Matrice Duel — Simulation</title>
+<style>
+  :root{--bg:#0a0a0f;--panel:#12121c;--text:#e6e6f0;--mute:#8a8aa0;--c1:#39d353;--c2:#38d0ff;}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);font-family:"Segoe UI",system-ui,sans-serif;
+    display:flex;flex-direction:column;align-items:center;gap:12px;padding:16px}
+  h1{font-size:14px;letter-spacing:3px;color:#6b6b85;margin:0;text-transform:uppercase}
+  #tabs{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
+  #tabs button,.pad button{background:var(--panel);color:var(--text);border:1px solid #2a2a3a;border-radius:8px;
+    padding:7px 12px;font:600 12px inherit;letter-spacing:1px;cursor:pointer}
+  #tabs button.on{border-color:var(--c1);color:var(--c1)}
+  #stage{position:relative;background:var(--panel);padding:10px;border-radius:14px;box-shadow:0 10px 40px #0009;max-width:100%}
+  canvas{display:block;width:768px;max-width:100%;height:auto;image-rendering:pixelated;border-radius:6px;background:#000}
+  #win{position:absolute;inset:10px;display:flex;align-items:center;justify-content:center;font:800 34px inherit;
+    letter-spacing:4px;text-shadow:0 0 18px currentColor;pointer-events:none}
+  #hud{display:flex;gap:28px;font-variant-numeric:tabular-nums;font-size:13px;color:var(--mute);min-height:20px}
+  #hud b{font-size:18px} .p1 b{color:var(--c1)} .p2 b{color:var(--c2)}
+  #rule{color:#b7b7c9;font-size:13px;max-width:768px;text-align:center;margin:0}
+  .row{display:flex;gap:24px;flex-wrap:wrap;justify-content:center;align-items:center}
+  .pad{display:flex;gap:6px;align-items:center;font-size:12px;color:var(--mute)}
+  .pad.p1 button{border-color:#39d35366} .pad.p2 button{border-color:#38d0ff66}
+  .pad button:active,.pad button.down{background:#2a2a3a}
+  label{font-size:12px;color:var(--mute);display:flex;gap:5px;align-items:center;cursor:pointer}
+  kbd{background:#1c1c2a;border:1px solid #333;border-radius:4px;padding:1px 5px;font-size:11px}
+</style>
+</head>
+<body>
+<h1>Matrice Duel — simulation 128×64</h1>
+<div id="tabs"></div>
+<div id="hud"></div>
+<div id="stage"><canvas id="c" width="768" height="384"></canvas><div id="win"></div></div>
+<p id="rule"></p>
+<div class="row">
+  <div class="pad p1"><label><input type="checkbox" id="ai1" checked> J1 IA</label>
+    <button data-b="0">A <kbd>Q</kbd></button><button data-b="1">B <kbd>S</kbd></button></div>
+  <div class="pad p2"><button data-b="2">A <kbd>K</kbd></button><button data-b="3">B <kbd>L</kbd></button>
+    <label><input type="checkbox" id="ai2" checked> J2 IA</label></div>
+</div>
+<div class="row">
+  <label><input type="checkbox" id="chain" checked> Enchaîner les jeux</label>
+  <span style="font-size:12px;color:var(--mute)"><kbd>Espace</kbd> rejouer · <kbd>Tab</kbd> jeu suivant · appuyer sur une touche désactive l'IA du joueur</span>
+</div>
+
+<script>
+// Portage JS des 6 jeux du menu de matrice_duel.ino (128x64, ~50 img/s).
+// Logique et constantes reprises du firmware ; l'IA ne fait qu'appuyer sur les boutons.
+const W=128, H=64, S=6, FPS=50;
+const HUE1=96, HUE2=150, WHITE=[255,255,255], SHOT=[255,242,168], ERODE=[255,77,94], SEP=[12,12,22];
+const cv=document.getElementById('c'), ctx=cv.getContext('2d');
+const img=new ImageData(W,H), off=new OffscreenCanvas(W,H), octx=off.getContext('2d');
+const rnd=(a,b)=>b===undefined? Math.floor(Math.random()*a) : a+Math.floor(Math.random()*(b-a)); // random(a) / random(a,b)
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+let frame=0;
+
+function hsv(h,s,v){ h&=255; s|=0; v=clamp(v|0,0,255);
+  const region=(h/43)|0, rem=(h-region*43)*6, p=(v*(255-s))>>8, q=(v*(255-((s*rem)>>8)))>>8, t=(v*(255-((s*(255-rem))>>8)))>>8;
+  switch(region){case 0:return[v,t,p];case 1:return[q,v,p];case 2:return[p,v,t];case 3:return[p,q,v];case 4:return[t,p,v];default:return[v,p,q];} }
+function px(x,y,c){ x|=0; y|=0; if(x<0||y<0||x>=W||y>=H) return; const i=(y*W+x)*4; img.data[i]=c[0]; img.data[i+1]=c[1]; img.data[i+2]=c[2]; img.data[i+3]=255; }
+function clear(){ img.data.fill(0); for(let i=3;i<img.data.length;i+=4) img.data[i]=255; }
+
+// Rendu "LED" : image 128x64 agrandie + grille sombre entre les pixels.
+const grid=(()=>{ const g=new OffscreenCanvas(S,S), c=g.getContext('2d'); c.fillStyle='#000'; c.fillRect(0,0,S,1); c.fillRect(0,0,1,S); return ctx.createPattern(g,'repeat'); })();
+function present(){ octx.putImageData(img,0,0); ctx.imageSmoothingEnabled=false; ctx.drawImage(off,0,0,W*S,H*S);
+  ctx.globalAlpha=.55; ctx.fillStyle=grid; ctx.fillRect(0,0,W*S,H*S); ctx.globalAlpha=1;
+  ctx.fillStyle='#ffffff10'; ctx.fillRect(64*S-1,0,2,H*S); }   // jonction des 2 dalles 64x64
+
+// ─── Boutons : bit0=J1-A bit1=J1-B bit2=J2-A bit3=J2-B ───────────────────────
+const held=[0,0,0,0], prev=[0,0,0,0], bEdge=[0,0,0,0], bLevel=[0,0,0,0], ai=[1,1];
+const aiPress=[0,0,0,0], aiHold=[0,0,0,0];
+const KEYS={q:0,s:1,k:2,l:3};
+function human(b,down){ held[b]=down; if(down){ ai[b>>1]=0; document.getElementById('ai'+((b>>1)+1)).checked=false; } }
+addEventListener('keydown',e=>{ const k=e.key.toLowerCase();
+  if(k in KEYS){ human(KEYS[k],1); e.preventDefault(); }
+  else if(e.key===' '){ startGame(cur); e.preventDefault(); }
+  else if(e.key==='Tab'){ startGame((cur+1)%GAMES.length); e.preventDefault(); } });
+addEventListener('keyup',e=>{ const k=e.key.toLowerCase(); if(k in KEYS) human(KEYS[k],0); });
+document.querySelectorAll('.pad button').forEach(b=>{ const i=+b.dataset.b;
+  b.onpointerdown=e=>{ human(i,1); b.classList.add('down'); }; b.onpointerup=b.onpointerleave=()=>{ held[i]=0; b.classList.remove('down'); }; });
+['ai1','ai2'].forEach((id,p)=>document.getElementById(id).onchange=e=>ai[p]=e.target.checked?1:0);
+// L'IA appelle press(b) (front) ou hold(b) (maintenu cette frame)
+let botPass=false;
+const press=b=>{ if(botPass&&ai[b>>1]) aiPress[b]=1; }, hold=b=>{ if(botPass&&ai[b>>1]) aiHold[b]=1; };
+const chance=p=>Math.random()<p;
+
+// ─── Fin de partie ───────────────────────────────────────────────────────────
+let victory=null;   // {w, until}
+function startVictory(w){ victory={w, until:frame+200}; const el=document.getElementById('win');
+  el.textContent = w===1?'J1 GAGNE' : w===2?'J2 GAGNE' : 'EGALITE'; el.style.color = w===1?'var(--c1)':w===2?'var(--c2)':'#aaa'; }
+function drawVictory(){ if(!victory||!victory.w) return; const c=hsv(victory.w===1?HUE1:HUE2,220,70);
+  for(let y=0;y<H;y++) for(let x=0;x<W/2;x++){ const xx=victory.w===1?x:W-1-x; const i=(y*W+xx)*4;
+    if(!img.data[i]&&!img.data[i+1]&&!img.data[i+2]) px(xx,y,c); } }
+
+// ═══ DUEL (stacker) ══════════════════════════════════════════════════════════
+const Duel=(()=>{
+  const COL_W=3, REACH=W/(2*COL_W)-2|0, START_HP=90, MIN_WIDTH=2, HITS_RED=8, START_H=24;
+  const BASE_SPEED=.9, SPEED_STEP=.14, SPEED_MAX=3.2, FIRE_SPEED=2.8, PARTICLE_GAIN=.22, ALIGN_FLOOR=.55, STACK_GAIN=1.45;
+  const PERFECT_BONUS=2, COMBO_CAP=4, TIMER_FRAMES=3000, DECOR_DIM=.75;
+  let P1,P2,shots,sparks,falls,gameStart,over,CM=[],LF=[];
+  const heightCap=c=>c>=REACH-1?8:c>=REACH-4?16:START_H, moveSpeed=c=>Math.min(SPEED_MAX,BASE_SPEED+c*SPEED_STEP);
+  const frontX=(s,c)=>s===1?(c+1)*COL_W:W-(c+1)*COL_W, colX=(s,c)=>s===1?c*COL_W:W-(c+1)*COL_W;
+  function heat(h,s,v,d){ const c=hsv(h,s,v); d=clamp(d,0,1); return [c[0]*(1-d)+255*d, c[1]*(1-d)+45*d, c[2]*(1-d)+35*d]; }
+  function spawnSlider(pl){ const col=pl.count, ref=col>=REACH?REACH-1:col-1, rc=col>=REACH?REACH-1:col;
+    let h=ref>=0?pl.sh[ref]:START_H; h=clamp(h,2,heightCap(rc));
+    Object.assign(pl,{sliderOn:true,sldY:0,sldH:h,sldDir:1,sldSpeed:moveSpeed(rc),tol:rnd(0,5),think:frame+rnd(40,140)}); }   // tol/think : IA seulement
+  function mk(side){ const pl={side,hueBase:side===1?HUE1:HUE2,sy:[],sh:[],shue:[],shits:[],hp:START_HP,count:0,perfectStreak:0,flashUntil:0,hueShift:0,over:false};
+    spawnSlider(pl); return pl; }
+  function init(){ P1=mk(1); P2=mk(2); shots=[]; sparks=[]; falls=[]; gameStart=frame; over=false;
+    CM=[...Array(30)].map((_,i)=>({lane:rnd(W),pos0:rnd(H),spd:.3+.6*Math.random(),len:6+rnd(12),amp:.5+.5*Math.random(),red:i%4===0}));
+    LF=[...Array(18)].map(()=>({baseX:rnd(W),phase:rnd(H),fallSpd:.2+.3*Math.random(),swayAmp:3+rnd(6),swayFreq:.03+.05*Math.random(),phase2:Math.random()*6.28})); }
+  function endGame(w){ if(over) return; over=true; startVictory(w); }
+  const addSpark=(x,y,dir,big)=>{ for(let i=0;i<(big?9:3);i++) sparks.push({x:x+Math.random()*2-1,y,vx:dir*Math.random(),vy:(Math.random()-.5)*1.3,life:big?16:9,big}); };
+  const addFall=(hue,x,y,h)=>falls.push({x,y,h,vy:.4,hue});
+  function fireVolley(pl,sh,nh){ if(nh<=0) return; const foe=pl.side===1?P2:P1, align=nh/sh, perfect=sh-nh<=0;
+    const eff=perfect?1:(ALIGN_FLOOR+(1-ALIGN_FLOOR)*align)*STACK_GAIN; let n=Math.round(nh*eff*PARTICLE_GAIN);
+    if(perfect) n+=PERFECT_BONUS+clamp(pl.perfectStreak-1,0,COMBO_CAP); if(n<1)n=1;
+    const col=Math.min(Math.max(pl.count-1,0),REACH-1), fx=frontX(pl.side,col), vx=pl.side===1?FIRE_SPEED:-FIRE_SPEED, by=pl.sy[col], bh=pl.sh[col];
+    const fc=Math.min(Math.max(foe.count-1,0),REACH-1), tgtX=frontX(foe.side,fc), tgtY=foe.count>0?foe.sy[fc]+foe.sh[fc]/2:H/2, time=Math.max(1,Math.abs(tgtX-fx)/FIRE_SPEED);
+    for(let i=0;i<n;i++){ const y0=by+Math.random()*bh, ty=tgtY+(Math.random()-.5)*6; shots.push({x:fx,y:y0,vx,vy:(ty-y0)/time,owner:pl.side,delay:i*3}); } }
+  function lockRow(pl){ if(pl.over||!pl.sliderOn||over) return;
+    const col=pl.count, atMax=col>=REACH, ref=atMax?REACH-1:col-1, belowY=ref>=0?pl.sy[ref]:0, belowH=ref>=0?pl.sh[ref]:H;
+    const sy=Math.round(pl.sldY), sh=pl.sldH, nt=Math.max(sy,belowY), nb=Math.min(sy+sh,belowY+belowH), nh=nb-nt, x=colX(pl.side,atMax?REACH-1:col);
+    if(nh>0){ if(sy<nt) addFall(pl.hueBase,x,sy,nt-sy); if(sy+sh>nb) addFall(pl.hueBase,x,nb,sy+sh-nb); }
+    if(nh<MIN_WIDTH){ addFall(pl.hueBase,x,sy,sh); pl.over=true; pl.sliderOn=false; endGame(pl.side===1?2:1); return; }
+    if(!atMax){ pl.hueShift=(pl.hueShift+17)%60; pl.sy[col]=nt; pl.sh[col]=nh; pl.shue[col]=(pl.hueBase+pl.hueShift-30)&255; pl.shits[col]=0; pl.count++; }
+    else { pl.sy[REACH-1]=nt; pl.sh[REACH-1]=nh; }
+    if(sh-nh<=0){ pl.perfectStreak++; pl.flashUntil=frame+8; const bx=frontX(pl.side,atMax?REACH-1:pl.count-1);
+      for(let i=0;i<6;i++) addSpark(bx,nt+nh*Math.random(),pl.side===1?1:-1,true); } else pl.perfectStreak=0;
+    fireVolley(pl,sh,nh); spawnSlider(pl); }
+  function erode(foe,p){ const t=Math.min(Math.max(foe.count-1,0),REACH-1); foe.hp-=2; if(foe.count>0) foe.shits[t]++;
+    addSpark(p.x,p.y,p.vx>0?-1:1,false); if(foe.hp<=0&&!foe.over){ foe.hp=0; foe.over=true; addSpark(p.x,p.y,p.vx>0?-1:1,true); endGame(foe.side===1?2:1); } }
+  function bot(pl,b){ if(!pl.sliderOn||frame<pl.think) return; const ref=pl.count>=REACH?REACH-1:pl.count-1; if(ref<0){ if(chance(.03)) press(b); return; }
+    if(Math.abs(Math.round(pl.sldY)-pl.sy[ref])<=pl.tol && chance(.5)) press(b); }
+  function input(){ bot(P1,0); bot(P2,2); if(bEdge[0]) lockRow(P1); if(bEdge[2]) lockRow(P2); }
+  function update(){ if(over) return; if(frame-gameStart>=TIMER_FRAMES){   // chrono : la plus grande plateforme gagne
+      const s=pl=>pl.sh.slice(0,pl.count).reduce((a,b)=>a+b,0), s1=s(P1), s2=s(P2);
+      return endGame(s1!==s2?(s1>s2?1:2):P1.hp!==P2.hp?(P1.hp>P2.hp?1:2):1); }
+    for(const pl of [P1,P2]) if(pl.sliderOn){ pl.sldY+=pl.sldDir*pl.sldSpeed; if(pl.sldY<=0){pl.sldY=0;pl.sldDir=1;} if(pl.sldY+pl.sldH>=H){pl.sldY=H-pl.sldH;pl.sldDir=-1;} }
+    shots=shots.filter(p=>{ if(p.delay>0){p.delay--;return true;} p.x+=p.vx; p.y+=p.vy; const foe=p.owner===1?P2:P1, tip=frontX(foe.side,Math.max(foe.count-1,0));
+      if(p.owner===1?p.x>=tip:p.x<=tip){ erode(foe,p); return false; } return !(p.y<0||p.y>H||p.x<-3||p.x>W+3); });
+    sparks=sparks.filter(s=>{ s.x+=s.vx; s.y+=s.vy; s.vy+=.05; return --s.life>0; });
+    falls=falls.filter(f=>{ f.y+=f.vy; f.vy+=.35; return f.y<=H+6; }); }
+  function bar(side,x,y,h,hue,d){ const f=heat(hue,220,235,d), lit=heat(hue,110,255,d), sh=heat(hue,235,120,d);
+    for(let j=0;j<h;j++) for(let i=0;i<COL_W;i++){ const front=side===1?i===COL_W-1:i===0, back=side===1?i===0:i===COL_W-1; px(x+i,y+j,front?lit:back?sh:f); } }
+  function draw(){ clear();
+    for(const c of CM){ const hv=(c.pos0+c.spd*frame)%H; for(let k=0;k<c.len;k++){ const f=1-k/c.len, I=c.amp*f*f*DECOR_DIM, y=H-1-(hv|0)+k;
+      px(c.lane,y,c.red?[Math.min(I,1)*255,I*40,I*25]:[I*255,I*.6*255,I*.18*255]); } }
+    LF.forEach((l,i)=>{ const y=(l.fallSpd*frame+l.phase)%H, x=Math.round(l.baseX+l.swayAmp*Math.sin(frame*l.swayFreq+l.phase2)), p=y/H, tw=(.55+.45*Math.sin(frame*.18+i))*DECOR_DIM;
+      const c=[(70*(1-p)+120*p)*tw,(175*(1-p)+65*p)*tw,(40*(1-p)+20*p)*tw]; px((x+W)%W,y,c); px(x+(Math.sin(frame*l.swayFreq+l.phase2)>0?1:-1),y,c.map(v=>v/2)); });
+    const left=Math.max(0,TIMER_FRAMES-(frame-gameStart)), hg=left*H/TIMER_FRAMES|0, tc=left<TIMER_FRAMES/5?[255,60,40]:[200,150,40];
+    for(let y=H-1;y>H-1-hg&&y>=0;y--) px(W/2,y,tc);
+    for(const pl of [P1,P2]){ for(let c=0;c<pl.count;c++) bar(pl.side,colX(pl.side,c),pl.sy[c],pl.sh[c],pl.shue[c],pl.shits[c]/HITS_RED);
+      if(frame<pl.flashUntil&&pl.count>0){ const t=pl.count-1; for(let j=0;j<pl.sh[t];j++) for(let i=0;i<COL_W;i++) px(colX(pl.side,t)+i,pl.sy[t]+j,WHITE); }
+      if(pl.sliderOn){ const c=pl.count, y=Math.round(pl.sldY); bar(pl.side,colX(pl.side,c),y,pl.sldH,pl.hueBase,0);
+        if((frame>>2)&1) for(let j=0;j<pl.sldH;j++) px(colX(pl.side,c)+(pl.side===1?COL_W-1:0),y+j,WHITE); } }
+    for(const f of falls){ const c=hsv(f.hue,180,150); for(let j=0;j<f.h;j++) for(let k=0;k<COL_W;k++) px(f.x+k,f.y+j,c); }
+    for(const p of shots) if(p.delay<=0) px(p.x,p.y,SHOT);
+    for(const s of sparks) px(s.x,s.y,s.big?WHITE:ERODE);
+    const half=W/2, w1=Math.round(P1.hp/START_HP*(half-1)), w2=Math.round(P2.hp/START_HP*(half-1));
+    for(let x=0;x<half;x++){ px(x,0,x<w1?hsv(HUE1,220,255):[40,8,8]); px(W-1-x,0,x<w2?hsv(HUE2,220,255):[40,8,8]); } }
+  const hud=()=>`<span class="p1">J1 PV <b>${P1.hp}</b> · portée ${P1.count}/${REACH}</span><span>${Math.max(0,TIMER_FRAMES-(frame-gameStart))/FPS|0} s</span><span class="p2">J2 PV <b>${P2.hp}</b> · portée ${P2.count}/${REACH}</span>`;
+  return {name:'DUEL', rule:"Empilez bien vos plateformes pour gagner. Mais pas trop vite : laissez l'autre se tromper. — A : poser la barre.", init,input,update,draw,hud};
+})();
+
+// ═══ PONG ════════════════════════════════════════════════════════════════════
+const Pong=(()=>{
+  const PAD_H=12,PAD_W=3,PAD_X=2,WIN=3,PAD_SPD=1.5,BALL_SPD=1.3,BALL_MAX=3.1,BALL_ACC=1.06;
+  let Ay,By,bx,by,vx,vy,s1,s2,serveTo,serveCd,over;
+  function serve(){ bx=W/2; by=H/2; const a=rnd(-30,31)/100, d=serveTo===1?-1:1; vx=d*BALL_SPD; vy=BALL_SPD*Math.tan(a); serveCd=50; }
+  function init(){ Ay=By=H/2-PAD_H/2; s1=s2=0; over=false; serveTo=rnd(2)?1:2; serve(); }
+  function bounce(side){ const py=side===1?Ay:By, rel=(by-py)/PAD_H-.5, sp=Math.min(BALL_MAX,Math.hypot(vx,vy)*BALL_ACC), ang=rel*1.1, d=side===1?1:-1;
+    vx=d*sp*Math.cos(ang); vy=sp*Math.sin(ang); bx=side===1?PAD_X+PAD_W+1:W-PAD_X-PAD_W-1; }
+  function point(sc){ if(s1>=WIN||s2>=WIN){ over=true; return startVictory(s1>=WIN?1:2); } serveTo=sc===1?2:1; serve(); }
+  function bot(y,coming,up,down){ const target=coming?by-PAD_H/2+(Math.sin(frame*.05+up)*4):H/2-PAD_H/2;
+    if(target<y-2) hold(up); else if(target>y+2) hold(down); }
+  function input(){ bot(Ay,vx<0,0,1); bot(By,vx>0,2,3); }
+  function update(){ if(over) return;
+    Ay=clamp(Ay+((bLevel[0]?-1:0)+(bLevel[1]?1:0))*PAD_SPD,0,H-PAD_H); By=clamp(By+((bLevel[2]?-1:0)+(bLevel[3]?1:0))*PAD_SPD,0,H-PAD_H);
+    if(serveCd>0){ serveCd--; return; } bx+=vx; by+=vy;
+    if(by<=0){by=0;vy=Math.abs(vy);} if(by>=H-1){by=H-1;vy=-Math.abs(vy);}
+    if(vx<0&&bx<=PAD_X+PAD_W&&bx>PAD_X-2&&by>=Ay-1&&by<=Ay+PAD_H) bounce(1);
+    const p2x=W-PAD_X-PAD_W; if(vx>0&&bx>=p2x&&bx<p2x+PAD_W+2&&by>=By-1&&by<=By+PAD_H) bounce(2);
+    if(bx<-1){s2++;point(2);} if(bx>W+1){s1++;point(1);} }
+  function draw(){ clear(); for(let y=1;y<H;y+=4){ px(W/2,y,[40,40,60]); px(W/2,y+1,[40,40,60]); }
+    const c1=hsv(HUE1,220,235), c2=hsv(HUE2,220,235);
+    for(let j=0;j<PAD_H;j++) for(let i=0;i<PAD_W;i++){ px(PAD_X+i,Ay+j,c1); px(W-PAD_X-PAD_W+i,By+j,c2); }
+    for(let d=0;d<4;d++) px(bx+(d&1),by+(d>>1),SHOT); }
+  const hud=()=>`<span class="p1">J1 <b>${s1}</b></span><span>premier à ${WIN}</span><span class="p2">J2 <b>${s2}</b></span>`;
+  return {name:'PONG', rule:'Renvoyez la balle. Le premier à trois points gagne. — A : monter, B : descendre.', init,input,update,draw,hud};
+})();
+
+// ═══ TRON ════════════════════════════════════════════════════════════════════
+const Tron=(()=>{
+  const STEP=2, TOWIN=2, DX=[1,0,-1,0], DY=[0,1,0,-1];
+  let occ,t1,t2,cd,mode,w1,w2,roundUntil,roundW,parts;
+  const wx=x=>((x%W)+W)%W, wy=y=>((y%H)+H)%H, hit=(x,y)=>occ[y*W+x]!==0;
+  function round(){ occ=new Uint8Array(W*H); parts=[]; t1={x:8,y:H/2,d:0}; t2={x:W-9,y:H/2,d:2}; occ[t1.y*W+t1.x]=1; occ[t2.y*W+t2.x]=2; cd=STEP; mode='play'; }
+  function init(){ w1=w2=0; round(); }
+  function endRound(w){ roundW=w; if(w===1)w1++; else if(w===2)w2++;
+    if(w1>=TOWIN||w2>=TOWIN){ mode='over'; startVictory(w1>=TOWIN?1:2); } else { mode='round'; roundUntil=frame+90; } }
+  const free=(t,d)=>{ let n=0, x=t.x, y=t.y; while(n<10){ x=wx(x+DX[d]); y=wy(y+DY[d]); if(hit(x,y)) break; n++; } return n; };
+  function bot(t,cw,ccw){ if(cd!==1) return;   // decide juste avant le pas
+    const s=free(t,t.d), r=free(t,(t.d+1)&3), l=free(t,(t.d+3)&3);
+    if((s<3&&chance(.9))||chance(.03)){ if(r>=l&&r>s) press(cw); else if(l>s) press(ccw); } }
+  function input(){ if(mode!=='play') return; bot(t1,0,1); bot(t2,3,2);
+    if(bEdge[0]) t1.d=(t1.d+1)&3; if(bEdge[1]) t1.d=(t1.d+3)&3; if(bEdge[2]) t2.d=(t2.d+3)&3; if(bEdge[3]) t2.d=(t2.d+1)&3; }
+  function update(){ if(mode==='round'){ if(frame>=roundUntil) round(); return; } if(mode!=='play') return;
+    parts=parts.filter(p=>{ p.x+=p.vx; p.y+=p.vy; p.vx*=.92; p.vy*=.92; return --p.life>0; });
+    if(--cd>0) return; cd=STEP;
+    const a=wx(t1.x+DX[t1.d]), b=wy(t1.y+DY[t1.d]), c=wx(t2.x+DX[t2.d]), d=wy(t2.y+DY[t2.d]);
+    let c1=hit(a,b), c2=hit(c,d); if(a===c&&b===d) c1=c2=true;
+    if(c1&&c2) return endRound(0); if(c1) return endRound(2); if(c2) return endRound(1);
+    t1.x=a;t1.y=b;occ[b*W+a]=1; t2.x=c;t2.y=d;occ[d*W+c]=2;
+    for(const [t,s] of [[t1,1],[t2,2]]) for(let k=0;k<3;k++) parts.push({x:t.x+.5,y:t.y+.5,vx:rnd(-100,101)/220,vy:rnd(-100,101)/220,life:8+rnd(8),s}); }
+  function draw(){ clear(); const pulse=.62+.38*Math.sin(frame*.16);
+    const C=[0,hsv(HUE1,220,235*pulse),hsv(HUE2,220,235*pulse)], G=[0,hsv(HUE1,220,70*pulse),hsv(HUE2,220,70*pulse)];
+    for(let y=0;y<H;y++) for(let x=0;x<W;x++){ const o=occ[y*W+x]; if(!o) continue;
+      if(x>0&&!occ[y*W+x-1]) px(x-1,y,G[o]); if(x<W-1&&!occ[y*W+x+1]) px(x+1,y,G[o]);
+      if(y>0&&!occ[(y-1)*W+x]) px(x,y-1,G[o]); if(y<H-1&&!occ[(y+1)*W+x]) px(x,y+1,G[o]); px(x,y,C[o]); }
+    for(const p of parts) px(p.x,p.y,hsv(p.s===1?HUE1:HUE2,180,Math.min(200,p.life*14)));
+    for(const [t,h] of [[t1,HUE1],[t2,HUE2]]){ for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++) if(dx||dy) px(t.x+dx,t.y+dy,hsv(h,180,120)); px(t.x,t.y,WHITE); } }
+  const hud=()=>`<span class="p1">J1 <b>${w1}</b></span><span>${mode==='round'?(roundW?'manche pour J'+roundW:'manche nulle'):'manches (2 gagnantes)'}</span><span class="p2">J2 <b>${w2}</b></span>`;
+  return {name:'TRON', rule:"Coupez la route de votre adversaire. L'écran est torique : seules les traînées tuent. — A / B : tourner.", init,input,update,draw,hud};
+})();
+
+// ═══ CIRCUIT ═════════════════════════════════════════════════════════════════
+const Circuit=(()=>{
+  const N=12, WIN=5, WIN_W=5, VA=[.42,.28,.54,.40], VB=[.58,.46,.72,.60], YN=[24,18,28,14];
+  let VX=[],VY=[],seg=[],cum=[],len=0,s,spd,g1,g2,s1,s2,cons1,cons2,fl1,fl2,bad1,bad2,v=0,over;
+  function build(v){ const M=8, xa=W*VA[v]|0, xb=W*VB[v]|0, yn=YN[v], ys=H-YN[v];
+    const P=[[M,M],[xa,M],[xa,yn],[xb,yn],[xb,M],[W-M,M],[W-M,H-M],[xb,H-M],[xb,ys],[xa,ys],[xa,H-M],[M,H-M]];
+    VX=P.map(p=>p[0]); VY=P.map(p=>p[1]); len=0;
+    for(let i=0;i<N;i++){ const j=(i+1)%N, d=Math.abs(VX[j]-VX[i])+Math.abs(VY[j]-VY[i]); cum[i]=len; seg[i]=d; len+=d; }
+    g1=cum[11]+seg[11]*.5; g2=cum[5]+seg[5]*.5; }
+  function pos(t){ t=((t%len)+len)%len; for(let i=0;i<N;i++) if(t<=cum[i]+seg[i]){ const f=seg[i]?(t-cum[i])/seg[i]:0, j=(i+1)%N;
+      return [Math.round(VX[i]+(VX[j]-VX[i])*f), Math.round(VY[i]+(VY[j]-VY[i])*f)]; } return [VX[0],VY[0]]; }
+  const wrap=(a,b)=>{ let d=Math.abs(a-b); return d>len/2?len-d:d; }, dist=g=>wrap(s,g);
+  function after(other){ let t=(other+len*.12+rnd(len*.2|0))%len; if(wrap(t,s)<len*.1) t=(t+len*.12)%len; return t; }
+  function init(){ v=(v+1)&3; build(v); s=0; spd=.9; s1=s2=0; cons1=cons2=false; fl1=fl2=bad1=bad2=0; over=false; }
+  function score(w){ if(w===1){ s1++; fl1=frame+10; g1=after(g2); cons1=false; } else { s2++; fl2=frame+10; g2=after(g1); cons2=false; }
+    spd=Math.min(2.4,spd+.12); if(s1>=WIN||s2>=WIN){ over=true; startVictory(s1>=WIN?1:2); } }
+  function input(){ if(over) return; const h1=dist(g1)<WIN_W, h2=dist(g2)<WIN_W;
+    if(h1&&chance(.18)||chance(.002)) press(0); if(h2&&chance(.18)||chance(.002)) press(2);
+    if(bEdge[0]||bEdge[1]){ if(h1&&!cons1){ cons1=true; score(1); } else if(!h1) bad1=frame+8; }
+    if(bEdge[2]||bEdge[3]){ if(h2&&!cons2){ cons2=true; score(2); } else if(!h2) bad2=frame+8; } }
+  function update(){ if(over) return; s+=spd; if(s>=len) s-=len; if(dist(g1)>WIN_W*2) cons1=false; if(dist(g2)>WIN_W*2) cons2=false; }
+  function gate(g,hue,hot,bad){ const c=bad?ERODE:hsv(hue,220,hot?255:160); for(let d=-WIN_W;d<=WIN_W;d+=.5){ const [x,y]=pos(g+d); px(x,y,c); }
+    if(hot){ const [x,y]=pos(g); px(x,y,WHITE); } }
+  function draw(){ clear(); const c=hsv(40,60,38);
+    for(let i=0;i<N;i++){ const j=(i+1)%N; if(VX[i]===VX[j]) for(let y=Math.min(VY[i],VY[j]);y<=Math.max(VY[i],VY[j]);y++) px(VX[i],y,c);
+      else for(let x=Math.min(VX[i],VX[j]);x<=Math.max(VX[i],VX[j]);x++) px(x,VY[i],c); }
+    gate(g1,HUE1,dist(g1)<WIN_W,frame<bad1); gate(g2,HUE2,dist(g2)<WIN_W,frame<bad2);
+    for(let k=6;k>=0;k--){ const [x,y]=pos(s-k*spd); px(x,y,hsv(45,80,230*(1-k/7))); } const [x,y]=pos(s); px(x,y,WHITE); }
+  const hud=()=>`<span class="p1">J1 <b style="${frame<fl1?'color:#fff':''}">${s1}</b></span><span>premier à ${WIN}</span><span class="p2">J2 <b style="${frame<fl2?'color:#fff':''}">${s2}</b></span>`;
+  return {name:'CIRCUIT', rule:'Appuyez pile quand la bille passe sur votre porte. Premier à cinq. — A ou B : marquer.', init,input,update,draw,hud};
+})();
+
+// ═══ PLATEFORME ══════════════════════════════════════════════════════════════
+const Platform=(()=>{
+  const GY=H-7, AVW=5, AVH=6, AVX1=18, AVX2=30, GRAV=.4, JUMP=4.5, SAFE=260, LVL_ITEMS=6, XL=52, XR=76, SHAFT_H=170, BG_DIM=.35;
+  let A,B,obs,its,scroll,spd,obAt,itAt,score,level,camY,over;
+  const grab=(side,y)=>((((Math.max(0,y)/14)|0)+(side?2:0))%3)!==0;
+  const av=id=>({active:id===1,alive:true,y:GY-AVH,vy:0,grounded:true,items:0,side:id===1?0:1});
+  function init(){ A=av(1); B=av(2); obs=[]; its=[]; scroll=0; spd=1; score=0; level=1; camY=0; obAt=24; itAt=34; over=false; }
+  function spawnOb(){ const r=rnd(100), o={x:W+2,hole:false,plat:false,miss:[chance(.02),chance(.02)]};   // miss : l'IA ratera cet obstacle
+    if(r<35) Object.assign(o,{hole:true,w:8+rnd(6),top:GY}); else if(r<62) Object.assign(o,{w:4+rnd(4),top:GY-(6+rnd(9))}); else Object.assign(o,{plat:true,w:9+rnd(9),top:GY-(12+rnd(22))});
+    if(obs.length<10) obs.push(o); }
+  const jump=a=>{ if(a.active&&a.alive&&a.grounded){ a.vy=-JUMP; a.grounded=false; } };
+  function bot(a,x,b){ if(!a.active){ if(chance(.01)) press(b); return; } if(!a.alive) return;
+    if(level===2){ if(grab(a.side,a.y|0)&&a.vy>=0&&chance(.3)) press(b); return; }
+    if(a.grounded&&obs.some(o=>!o.plat&&!o.miss[b>>1]&&o.x>x+AVW-2&&o.x<x+AVW+6+spd*4)&&chance(.6)) press(b); }
+  function input(){ if(over) return; bot(A,AVX1,0); bot(B,AVX2,2);
+    if(level===2){ if(bEdge[0]&&A.active&&A.alive&&grab(A.side,A.y|0)){ A.side^=1; A.vy=-JUMP; }
+      if(bEdge[2]){ if(!B.active) Object.assign(B,{active:true,alive:true,y:A.y,vy:0,side:A.side^1}); else if(B.alive&&grab(B.side,B.y|0)){ B.side^=1; B.vy=-JUMP; } } return; }
+    if(bEdge[0]) jump(A); if(bEdge[2]){ if(!B.active) Object.assign(B,{active:true,alive:true,y:GY-AVH,vy:0,grounded:true}); else jump(B); } }
+  function step(a,x){ if(!a.active||!a.alive) return; let surf=GY, wall=false, hole=false;
+    for(const o of obs) if(x+AVW>o.x&&x<o.x+o.w){ if(o.hole) hole=true; else if(o.plat){ if(a.vy>=0&&a.y+AVH<=o.top+3&&o.top<surf) surf=o.top; }
+      else if(a.y+AVH>o.top+1) wall=true; else if(o.top<surf) surf=o.top; }
+    const safe=scroll<SAFE; if(wall&&!safe){ a.alive=false; return; } if(hole&&surf===GY) surf=9999;
+    a.vy+=GRAV; a.y+=a.vy; if(a.y+AVH>=surf){ a.y=surf-AVH; a.vy=0; a.grounded=true; } else a.grounded=false;
+    if(a.y>H+4){ if(safe){ a.y=GY-AVH; a.vy=0; a.grounded=true; } else a.alive=false; }
+    its=its.filter(it=>{ if(x+AVW>it.x&&x<it.x+3&&a.y+AVH>it.y&&a.y<it.y+3){ a.items++; score++; return false; } return true; }); }
+  function step2(a){ if(!a.active||!a.alive) return; a.vy+=GRAV*.6; if(grab(a.side,a.y|0)&&a.vy>.6) a.vy=.6; a.y=clamp(a.y+a.vy,0,SHAFT_H-AVH); if(a.y>=SHAFT_H-AVH) a.vy=0; }
+  function update(){ if(over) return;
+    if(level===2){ step2(A); step2(B); let lead=SHAFT_H; for(const a of [A,B]) if(a.active&&a.alive) lead=Math.min(lead,a.y);
+      camY=clamp(lead-38,0,SHAFT_H-H);
+      if([A,B].every(a=>!(a.active&&a.alive)||a.y<=2)){ level=1; spd=1.5; obAt=scroll+22; itAt=scroll+34; for(const a of [A,B]) Object.assign(a,{y:GY-AVH,vy:0,grounded:true}); }
+      return; }
+    scroll+=spd; spd=Math.min(2.2,1+scroll*.0006);
+    obs=obs.filter(o=>(o.x-=spd)+o.w>=0); its=its.filter(i=>(i.x-=spd)+3>=0);
+    if(scroll>=obAt){ spawnOb(); obAt=scroll+22+rnd(26); } if(scroll>=itAt){ if(its.length<8) its.push({x:W+2,y:GY-(8+rnd(16))}); itAt=scroll+30+rnd(40); }
+    step(A,AVX1); step(B,AVX2);
+    if(score>=LVL_ITEMS){ level=2; A.y=B.y=SHAFT_H-AVH; A.vy=B.vy=0; A.side=0; B.side=1; camY=SHAFT_H-H; score=0; }
+    if(!(A.active&&A.alive)&&!(B.active&&B.alive)){ over=true; startVictory(A.items>B.items?1:B.items>A.items?2:0); } }
+  function drawAv(x,yf,hue,items,alive,vy){ if(!alive) return; const y=Math.round(yf), h=(hue+items*6)&255, body=hsv(h,220,235), cape=hsv(h,220,120), glow=Math.min(190,items*16);
+    if(glow>12){ const gv=glow*(.6+.4*Math.sin(frame*.3)); for(let dy=-2;dy<AVH+2;dy++) for(let dx=-2;dx<AVW+2;dx++) if(!(dx>=0&&dx<AVW&&dy>=0&&dy<AVH)) px(x+dx,y+dy,hsv(h,170,gv)); }
+    for(let i=1;i<=4;i++){ const o=Math.round(vy*.5*i+Math.sin(frame*.4+i)*1.2); for(let dy=0;dy<AVH-1;dy++) px(x-i,y+1+dy+(o/2|0),cape); }
+    for(let dy=0;dy<AVH;dy++) for(let dx=0;dx<AVW;dx++) px(x+dx,y+dy,body); px(x+2,y,WHITE);
+    if(items>=10) px(x+2,y-1,hsv(40,220,255)); if(items>=20){ px(x,y-1,body); px(x+4,y-1,body); } }
+  function draw(){ clear();
+    if(level===2){ for(let y=0;y<H;y++){ const w=y+(camY|0), gl=grab(0,w), gr=grab(1,w);
+        if(gl||!(w&1)) px(XL,y,gl?hsv(150,220,200):hsv(150,120,45)); if(gr||!(w&1)) px(XR,y,gr?hsv(150,220,200):hsv(150,120,45)); }
+      if((camY|0)<=3){ const gy=-(camY|0); for(let y=gy;y<gy+4;y++) for(let x=XL;x<=XR;x++) px(x,y,hsv(96,200,120)); }
+      drawAv(A.side?XR-AVW-1:XL+2,A.y-camY,HUE1,A.items,A.active&&A.alive,A.vy); drawAv(B.side?XR-AVW-1:XL+2,B.y-camY,HUE2,B.items,B.active&&B.alive,B.vy);
+      const prog=(1-camY/(SHAFT_H-H))*H|0; for(let y=H-prog;y<H;y++) px(W-1,y,hsv(96,200,120)); return; }
+    const dim=255*BG_DIM;
+    for(let i=0;i<20;i++){ const sx=(((i*29-scroll*.15)%W)+W)%W; px(sx,3+(i*17)%26,hsv(150,90,.5*dim)); }
+    for(let x=0;x<W;x++){ const wx=x+scroll*.35; px(x,GY-(12+(9*Math.sin(wx*.03)|0)),hsv(150,130,.55*dim));
+      const w2=x+scroll*.6, h=6+(5*Math.sin(w2*.07)+2*Math.sin(w2*.15)|0); for(let y=GY-h;y<GY;y++) px(x,y,hsv(96,140,.35*dim)); }
+    for(const o of obs){ const ox=o.x|0; if(o.hole) continue;
+      if(o.plat){ for(let x=ox;x<ox+o.w;x++) for(let y=o.top;y<o.top+2;y++) px(x,y,hsv(140,170,190)); }
+      else for(let x=ox;x<ox+o.w;x++) for(let y=o.top;y<GY;y++) px(x,y,hsv(20,180,150)); }
+    for(let x=0;x<W;x++) if(!obs.some(o=>o.hole&&x>=o.x&&x<o.x+o.w)) for(let y=GY;y<H;y++) px(x,y,hsv(30,150,60));
+    for(const it of its) for(let d=0;d<9;d++) px((it.x|0)+d%3,it.y+(d/3|0),hsv(45,60,200+40*Math.sin(frame*.3)));
+    drawAv(AVX1,A.y,HUE1,A.items,A.active&&A.alive,A.vy); drawAv(AVX2,B.y,HUE2,B.items,B.active&&B.alive,B.vy); }
+  const hud=()=>`<span class="p1">J1 <b>${A.items}</b></span><span>${level===2?'GRIMPE !':scroll<SAFE?'apprentissage':'niveau 1'}</span><span class="p2">J2 <b>${B.active?B.items:'—'}</b></span>`;
+  return {name:'PLATEFORME', rule:"Courez, sautez les pièges. Le plus d'objets ramassés gagne. 6 objets = le puits (wall-jump). — A : sauter (J2-A fait entrer J2).", init,input,update,draw,hud};
+})();
+
+// ═══ INVADERS ════════════════════════════════════════════════════════════════
+const Invaders=(()=>{
+  const COLS=8, ROWS=3, SX=13, SY=9, CANY=H-4, MUL_STEP=3, MUL_MAX=5, COMBO_LEN=46;
+  const SHAPE=[[0x1E,0x2D,0x3F,0x12,0x2D],[0x1E,0x3F,0x33,0x1E,0x0C],[0x12,0x3F,0x33,0x3F,0x21],[0x0C,0x1E,0x3F,0x1E,0x21]];
+  let alive,count,gx,gy,sp,dir,wave,s1,s2,st1,st2,cb1,cb2,cA,cB,bul,over;
+  const mul=st=>Math.min(MUL_MAX,1+(st/MUL_STEP|0));
+  function reset(w){ alive=Array(COLS*ROWS).fill(true); count=COLS*ROWS; gx=8; gy=8; dir=1; wave=w; sp=.11+w*.05; if(w>=2) sp+=.12+.06*(w-2); }
+  function init(){ reset(0); s1=s2=st1=st2=0; cb1=cb2=null; over=false; bul=[];
+    cA={active:true,x:W*.35,dir:1,cd:0}; cB={active:false,x:W*.65,dir:-1,cd:0}; }
+  const fire=(c,o)=>{ if(c.cd>0||bul.length>=12) return; bul.push({x:c.x,y:CANY-2,o}); c.cd=10; };
+  function bot(c,b){ if(!c.active){ if(chance(.01)) press(b); return; } if(c.cd>0) return;
+    for(let i=0;i<alive.length;i++) if(alive[i]){ const ax=gx+(i%COLS)*SX+3; if(Math.abs(ax-c.x)<2.5&&chance(.35)){ press(b); return; } } }
+  function input(){ if(over) return; bot(cA,0); bot(cB,2); if(bEdge[0]) fire(cA,1); if(bEdge[2]){ if(!cB.active) cB.active=true; else fire(cB,2); } }
+  const sweep=c=>{ if(!c.active) return; c.x+=c.dir*1.2; if(c.x<3){c.x=3;c.dir=1;} if(c.x>W-4){c.x=W-4;c.dir=-1;} if(c.cd>0) c.cd--; };
+  function update(){ if(over) return; sweep(cA); sweep(cB); gx+=dir*sp*(1+(COLS*ROWS-count)*.018);
+    let minC=COLS,maxC=-1; alive.forEach((a,i)=>{ if(a){ minC=Math.min(minC,i%COLS); maxC=Math.max(maxC,i%COLS); } });
+    if(maxC<0) return reset(wave+1);
+    if(gx+maxC*SX+6>=W-1&&dir>0){ dir=-1; gy+=3; } else if(gx+minC*SX<=1&&dir<0){ dir=1; gy+=3; }
+    if(gy+(ROWS-1)*SY+5>=CANY){ over=true; return startVictory(s1>s2?1:s2>s1?2:0); }
+    bul=bul.filter(b=>{ b.y-=3; if(b.y<0){ if(b.o===1) st1=0; else st2=0; return false; }
+      for(let i=0;i<alive.length;i++){ if(!alive[i]) continue; const ix=gx+(i%COLS)*SX|0, iy=gy+(i/COLS|0)*SY|0;
+        if(b.x>=ix-1&&b.x<=ix+6&&b.y>=iy&&b.y<=iy+5){ alive[i]=false; count--;
+          if(b.o===1){ const m0=mul(st1); st1++; s1+=mul(st1); if(mul(st1)>m0) cb1={at:frame,m:mul(st1)}; }
+          else { const m0=mul(st2); st2++; s2+=mul(st2); if(mul(st2)>m0) cb2={at:frame,m:mul(st2)}; }
+          return false; } } return true; }); }
+  function shape(x,y,hue,s){ const A=SHAPE[s&3], c=hsv(hue,220,235); for(let r=0;r<5;r++) for(let b=0;b<6;b++) if(A[r]&(1<<(5-b))) px(x+b,y+r,c); }
+  function combo(side,cb){ if(!cb||frame>=cb.at+COMBO_LEN) return; const fade=1-(frame-cb.at)/COMBO_LEN, GW=W/3|0, hue=side===1?HUE1:HUE2;
+    for(let i=0;i<GW;i++){ const f=(1-i/GW)**2*fade, v=210*f; if(v<4) continue; const x=side===1?i:W-1-i; for(let y=0;y<H;y++) px(x,y,hsv(hue,200,v)); } }
+  function draw(){ clear(); combo(1,cb1); combo(2,cb2);
+    alive.forEach((a,i)=>{ if(a) shape(gx+(i%COLS)*SX|0, gy+(i/COLS|0)*SY|0, 150-(i/COLS|0)*22, wave); });
+    for(const [c,h] of [[cA,HUE1],[cB,HUE2]]) if(c.active){ for(let dx=-2;dx<=2;dx++) px(c.x+dx,CANY,hsv(h,220,235)); px(c.x,CANY-1,hsv(h,220,235)); }
+    for(const b of bul) px(b.x,b.y,hsv(b.o===1?HUE1:HUE2,120,255)); }
+  const tag=(cb)=>cb&&frame<cb.at+COMBO_LEN?` <b style="color:#fff">COMBO x${cb.m}</b>`:'';
+  const hud=()=>`<span class="p1">J1 <b>${s1}</b> x${mul(st1)}${tag(cb1)}</span><span>vague ${wave+1}</span><span class="p2">J2 <b>${cB.active?s2:'—'}</b> x${mul(st2)}${tag(cb2)}</span>`;
+  return {name:'INVADERS', rule:'Défendez la Terre. Enchaînez les tirs réussis pour multiplier vos points. — A : tirer (J2-A fait entrer J2).', init,input,update,draw,hud};
+})();
+
+// ─── Boucle principale (pas fixe 50 Hz comme le firmware) ────────────────────
+const GAMES=[Duel,Pong,Tron,Circuit,Platform,Invaders];
+let cur=0;
+const tabs=document.getElementById('tabs');
+GAMES.forEach((g,i)=>{ const b=document.createElement('button'); b.textContent=g.name; b.onclick=()=>startGame(i); tabs.appendChild(b); });
+function startGame(i){ cur=i; victory=null; document.getElementById('win').textContent=''; GAMES[i].init();
+  [...tabs.children].forEach((b,j)=>b.classList.toggle('on',j===i)); document.getElementById('rule').textContent=GAMES[i].rule; }
+function tick(){ const g=GAMES[cur];
+  // 2 passages dans input() : 1) l'IA choisit ses appuis (aucun front actif), 2) le jeu lit les fronts (IA muette)
+  aiPress.fill(0); aiHold.fill(0); bEdge.fill(0); botPass=true;
+  if(!victory) g.input();
+  botPass=false;
+  for(let b=0;b<4;b++){ const lvl=held[b]||aiHold[b]||aiPress[b]; bEdge[b]=(lvl&&!prev[b])||aiPress[b]?1:0; bLevel[b]=lvl?1:0; prev[b]=lvl?1:0; }
+  if(!victory) g.input();
+  g.update(); g.draw(); drawVictory(); frame++;
+  if(victory&&frame>=victory.until) startGame(document.getElementById('chain').checked?(cur+1)%GAMES.length:cur); }
+startGame(0);
+let last=performance.now(), acc=0;
+(function loop(now){ acc+=Math.min(200,now-last); last=now;
+  while(acc>=1000/FPS){ tick(); acc-=1000/FPS; }
+  present(); document.getElementById('hud').innerHTML=GAMES[cur].hud(); requestAnimationFrame(loop); })(last);
+</script>
+</body>
+</html>
